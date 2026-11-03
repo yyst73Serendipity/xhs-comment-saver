@@ -141,6 +141,9 @@ xhs-comment-saver/
 │   ├── cloud-panel.css           # Google 账号、同步状态与冲突弹窗样式
 │   ├── cloud-panel.js            # 登录、同步、迁移备份与冲突处理交互
 │   ├── summary-store.js          # 分类总结的统一后台保存和删除适配
+│   ├── recovery.html             # Service Worker 失效时的本机数据恢复页
+│   ├── recovery.js               # 恢复页存储读取、数量展示与下载控制
+│   ├── recovery-export.js        # 生成可重新导入且带原始状态兜底的恢复备份
 │   ├── api-config-core.js        # AI 配置、HTTPS 端点与主机权限模式校验
 │   ├── api-permission.js         # AI API 主机权限检查和按需申请
 │   ├── api-config-store.js       # AI 本机配置读取和旧版配置迁移
@@ -160,6 +163,7 @@ xhs-comment-saver/
 │   ├── sync-engine.test.js       # 快照、批次、账号保护和退避测试
 │   ├── manager-cloud.test.js      # 管理页云同步入口与统一业务写入约束测试
 │   ├── manager-ui.test.js         # 管理页结构、主题、分析区和响应式契约测试
+│   ├── recovery-export.test.js    # 后台失效时的新版、旧版数据恢复导出测试
 │   ├── category-order.test.js      # 固定系统分类与自定义分类拖拽顺序测试
 │   ├── integration/
 │   │   └── firestore-rules.test.js # Firestore Emulator 安全规则测试
@@ -192,6 +196,18 @@ xhs-comment-saver/
 6. 点击顶部「AI 配置」，重新输入 API Key 和服务商配置
 
 固定扩展 ID 不能保证数据跨卸载保留；JSON 备份是此次升级的数据迁移依据。
+
+旧源码版的 Service Worker 如果已经无法启动，按以下紧急流程恢复：
+
+1. 在扩展详情页复制扩展 ID，直接打开 `chrome-extension://<扩展ID>/manager/recovery.html`
+2. 核对恢复页显示的分类、评论和 AI 总结数量，点击「下载恢复备份」
+3. 在 Finder 或下载目录确认刚下载的 JSON 文件已经落盘且可以正常打开；确认前不要卸载旧扩展
+4. 运行 `npm run build`，卸载旧源码版后，在 Chrome 扩展管理页加载 `dist/extension`
+5. 打开构建版管理页，点击「导入」并选择刚下载的 JSON 文件
+6. 核对恢复后的分类、评论和 AI 总结数量，刷新管理页后再次确认数据仍然存在
+
+恢复页只读取评论、分类、总结和对应的版本化状态，不读取 API Key，也不发送网络请求。恢复文件
+保持普通导入格式，并额外携带原始业务状态作为紧急兜底。
 
 ### 使用
 
