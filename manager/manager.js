@@ -325,6 +325,7 @@ function createCategoryItem(name, count, showActions, sortable = false) {
   const nameSpan = document.createElement('span');
   nameSpan.className = 'category-item-name';
   nameSpan.textContent = name;
+  nameSpan.title = name;
 
   const countSpan = document.createElement('span');
   countSpan.className = 'category-item-count';

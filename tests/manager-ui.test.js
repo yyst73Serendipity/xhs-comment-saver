@@ -53,6 +53,10 @@ test('自定义分类支持拖拽排序且系统分类保持固定', () => {
   assert.match(theme, /\.category-item\.drag-over-bottom::after/);
 });
 
+test('分类名称悬浮时显示完整内容', () => {
+  assert.match(managerScript, /nameSpan\.title = name/);
+});
+
 test('AI 总结和四个数据视图具有可读名称', () => {
   assert.match(html, /data-ui-region="ai-summary"/);
   assert.match(html, /data-ui-region="data-analysis"/);
