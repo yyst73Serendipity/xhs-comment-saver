@@ -202,6 +202,33 @@ body {
   white-space: nowrap;
 }
 
+/* 分类名过长时悬浮显示的完整名称气泡 */
+.category-item-tooltip {
+  position: absolute;
+  left: 12px;
+  top: calc(100% + 4px);
+  z-index: 100;
+  max-width: 168px;
+  background: rgba(30, 20, 10, 0.92);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 10px;
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  white-space: normal;
+  word-break: break-all;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s ease, visibility 0.15s ease;
+}
+
+.category-item:hover .category-item-tooltip {
+  opacity: 1;
+  visibility: visible;
+}
+
 /* 分类拖拽排序 */
 .cat-drag-handle {
   flex-shrink: 0;

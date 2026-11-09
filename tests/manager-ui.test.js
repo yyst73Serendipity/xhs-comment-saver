@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 
 const html = await readFile('manager/manager.html', 'utf8');
 const theme = await readFile('manager/inspiration-theme.css', 'utf8');
+const managerCss = await readFile('manager/manager.css', 'utf8');
 const managerScript = await readFile('manager/manager.js', 'utf8');
 
 function occurrences(id) {
@@ -54,7 +55,9 @@ test('自定义分类支持拖拽排序且系统分类保持固定', () => {
 });
 
 test('分类名称悬浮时显示完整内容', () => {
-  assert.match(managerScript, /nameSpan\.title = name/);
+  assert.match(managerScript, /category-item-tooltip/);
+  assert.match(managerCss, /\.category-item-tooltip\s*\{/);
+  assert.match(managerCss, /\.category-item:hover \.category-item-tooltip\s*\{/);
 });
 
 test('AI 总结和四个数据视图具有可读名称', () => {

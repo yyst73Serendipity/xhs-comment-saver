@@ -325,7 +325,6 @@ function createCategoryItem(name, count, showActions, sortable = false) {
   const nameSpan = document.createElement('span');
   nameSpan.className = 'category-item-name';
   nameSpan.textContent = name;
-  nameSpan.title = name;
 
   const countSpan = document.createElement('span');
   countSpan.className = 'category-item-count';
@@ -434,6 +433,12 @@ function createCategoryItem(name, count, showActions, sortable = false) {
   });
 
   li.appendChild(editWrap);
+
+  // 分类名过长时悬浮显示完整名称（自定义气泡，避免原生 title 的 1 秒延迟）
+  const tooltip = document.createElement('span');
+  tooltip.className = 'category-item-tooltip';
+  tooltip.textContent = name;
+  li.appendChild(tooltip);
 
   return li;
 }
