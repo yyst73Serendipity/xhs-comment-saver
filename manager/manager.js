@@ -658,6 +658,8 @@ function createCommentCard(comment) {
       const thumb = document.createElement('img');
       thumb.src = url;
       thumb.loading = 'lazy';
+      // 小红书图片有 Referer 防盗链，去掉 Referer 才能在扩展页加载
+      thumb.referrerPolicy = 'no-referrer';
       thumb.addEventListener('click', () => window.open(url, '_blank'));
       imagesRow.appendChild(thumb);
     });
@@ -695,7 +697,8 @@ function createCommentCard(comment) {
   const author = document.createElement('span');
   author.className = 'comment-card-author';
   author.textContent = comment.author || '';
-  metaLeft.appendChild(author);
+  // 作者缺失时不渲染空胶囊
+  if (comment.author) metaLeft.appendChild(author);
 
   const catDropdown = createCatDropdown(comment);
   metaLeft.appendChild(catDropdown);
@@ -890,6 +893,8 @@ function createCommentGroupCard(group) {
         const thumb = document.createElement('img');
         thumb.src = url;
         thumb.loading = 'lazy';
+        // 小红书图片有 Referer 防盗链，去掉 Referer 才能在扩展页加载
+        thumb.referrerPolicy = 'no-referrer';
         thumb.addEventListener('click', () => window.open(url, '_blank'));
         imagesRow.appendChild(thumb);
       });
@@ -912,7 +917,8 @@ function createCommentGroupCard(group) {
     ctxAuthor.className = 'comment-context-author';
     ctxAuthor.textContent = comment.author ? '— ' + comment.author : '';
 
-    ctxBody.appendChild(ctxAuthor);
+    // 作者缺失时不渲染空元素
+    if (comment.author) ctxBody.appendChild(ctxAuthor);
     ctxCard.appendChild(ctxBody);
 
     // 操作栏

@@ -65,6 +65,14 @@ test('评论时间缺失时不渲染 NaN 乱码', () => {
   assert.match(managerScript, /timestamp <= 0/);
 });
 
+test('评论图片去除 Referer 以绕过小红书防盗链', () => {
+  assert.match(managerScript, /referrerPolicy = 'no-referrer'/);
+});
+
+test('作者缺失时不渲染空胶囊', () => {
+  assert.match(managerScript, /if \(comment\.author\) metaLeft\.appendChild\(author\)/);
+});
+
 test('AI 总结和四个数据视图具有可读名称', () => {
   assert.match(html, /data-ui-region="ai-summary"/);
   assert.match(html, /data-ui-region="data-analysis"/);
