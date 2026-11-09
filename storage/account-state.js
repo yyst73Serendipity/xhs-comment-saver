@@ -274,6 +274,8 @@ async function importData(state, data) {
   }
   for (const name of data.categories) categoryName(typeof name === 'string' ? name : name?.name);
   for (const comment of data.comments) {
+    // 导入的旧数据可能没带时间，补导入时刻避免渲染出 NaN
+    if (comment.savedAt == null) comment.savedAt = Date.now();
     try {
       commentPatch(comment, 'uncategorized');
       await commentIdentity(comment);

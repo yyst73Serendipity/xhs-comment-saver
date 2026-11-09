@@ -60,6 +60,11 @@ test('分类名称悬浮时显示完整内容', () => {
   assert.match(managerCss, /\.category-item:hover \.category-item-tooltip\s*\{/);
 });
 
+test('评论时间缺失时不渲染 NaN 乱码', () => {
+  assert.match(managerScript, /Number\.isFinite\(timestamp\)/);
+  assert.match(managerScript, /timestamp <= 0/);
+});
+
 test('AI 总结和四个数据视图具有可读名称', () => {
   assert.match(html, /data-ui-region="ai-summary"/);
   assert.match(html, /data-ui-region="data-analysis"/);

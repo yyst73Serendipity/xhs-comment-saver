@@ -566,6 +566,8 @@ function escapeHtml(str) {
  * @returns {string} 如 "2026/06/10 21:21"
  */
 function formatTime(timestamp) {
+  // 旧数据可能缺 savedAt，缺失时返回空字符串，避免 NaN 乱码
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
   const d = new Date(timestamp);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');

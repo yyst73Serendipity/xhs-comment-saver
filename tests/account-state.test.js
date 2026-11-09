@@ -117,6 +117,22 @@ test('导入为登录账号排队评论、分类、总结和设置', async () =>
   assert.deepEqual(kinds, new Set(['comments', 'categories', 'summaries', 'settings']));
 });
 
+test('导入缺时间的评论会补导入时刻', async () => {
+  const state = await createState([], ['未分类'], {});
+  await mutate(state, {
+    action: 'importData',
+    data: {
+      comments: [{ commentId: 'no-time', text: '正文' }],
+      categories: ['未分类'],
+      summaries: {}
+    }
+  });
+
+  const imported = project(currentWorkspace(state)).comments[0];
+  assert.equal(Number.isFinite(imported.savedAt), true);
+  assert.ok(imported.savedAt > 0);
+});
+
 test('导入会在首次修改前完整校验输入', async () => {
   const state = await createState([], ['未分类'], {});
   activateAccount(state, { uid: 'a' });
