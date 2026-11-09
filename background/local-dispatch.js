@@ -9,7 +9,7 @@ const READ_ACTIONS = new Set(['getComments', 'getCategories', 'getSummaries']);
 export const LOCAL_MUTATION_ACTIONS = new Set([
   'saveComment', 'saveCommentGroup', 'deleteComment', 'updateNote', 'updateCategory',
   'addCategory', 'renameCategory', 'deleteCategory', 'reorderCategories',
-  'saveSummary', 'deleteSummary', 'importData', 'clearAll', 'resolveConflict'
+  'saveSummary', 'deleteSummary', 'importData', 'clearAll', 'clearCategory', 'resolveConflict'
 ]);
 
 function readResult(action, projection) {
@@ -49,6 +49,7 @@ function mutationResult(message, result, projection) {
       return projection.summaries;
     case 'importData':
     case 'clearAll':
+    case 'clearCategory':
     case 'resolveConflict':
       return projection;
     default:

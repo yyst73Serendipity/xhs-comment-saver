@@ -73,6 +73,13 @@ test('作者缺失时不渲染空胶囊', () => {
   assert.match(managerScript, /if \(comment\.author\) metaLeft\.appendChild\(author\)/);
 });
 
+test('清空当前分类按钮和确认弹窗存在', () => {
+  assert.match(html, /id="btn-clear-category"/);
+  assert.match(html, /id="clear-category-modal"/);
+  assert.match(managerScript, /sendAction\('clearCategory'/);
+  assert.match(managerScript, /btnClearCategory\.classList\.toggle\('hidden', currentCategory === '全部'\)/);
+});
+
 test('AI 总结和四个数据视图具有可读名称', () => {
   assert.match(html, /data-ui-region="ai-summary"/);
   assert.match(html, /data-ui-region="data-analysis"/);

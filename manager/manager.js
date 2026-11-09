@@ -81,6 +81,7 @@ const btnCancelCat = document.getElementById('btn-cancel-cat');
 const btnExport = document.getElementById('btn-export');
 const btnImport = document.getElementById('btn-import');
 const btnClear = document.getElementById('btn-clear');
+const btnClearCategory = document.getElementById('btn-clear-category');
 const btnApiConfig = document.getElementById('btn-api-config');
 const apiConfigModal = document.getElementById('api-config-modal');
 const apiConfigForm = document.getElementById('api-config-form');
@@ -103,6 +104,9 @@ const btnCommentModalConfirm = document.getElementById('btn-comment-modal-confir
 const clearModal = document.getElementById('clear-modal');
 const btnClearModalCancel = document.getElementById('btn-clear-modal-cancel');
 const btnClearModalConfirm = document.getElementById('btn-clear-modal-confirm');
+const clearCategoryModal = document.getElementById('clear-category-modal');
+const btnClearCategoryCancel = document.getElementById('btn-clear-category-cancel');
+const btnClearCategoryConfirm = document.getElementById('btn-clear-category-confirm');
 const resultModal = document.getElementById('result-modal');
 const resultModalTitle = document.getElementById('result-modal-title');
 const resultModalBody = document.getElementById('result-modal-body');
@@ -227,6 +231,8 @@ function renderAll() {
   updateRightPanel();
   updateStorageQuota();
   cloudController?.setConflicts(comments, summaries);
+  // 「全部」不是真实分类，隐藏清空当前分类按钮
+  btnClearCategory.classList.toggle('hidden', currentCategory === '全部');
 }
 
 /**
@@ -3565,6 +3571,45 @@ clearModal.addEventListener('click', (e) => {
   if (e.target === clearModal) closeClearModal();
 });
 
+// 清空当前分类按钮 → 弹出确认弹窗
+btnClearCategory.addEventListener('click', () => {
+  clearCategoryModal.querySelector('.cat-name-highlight').textContent = currentCategory;
+  clearCategoryModal.classList.remove('hidden');
+  btnClearCategoryConfirm.focus();
+});
+
+// 确认清空当前分类
+async function confirmClearCategory() {
+  const category = currentCategory;
+  closeClearCategoryModal();
+  try {
+    const projection = await sendAction('clearCategory', { category });
+    categories = projection.categories;
+    comments = projection.comments;
+    summaries = projection.summaries;
+    renderAll();
+    showToast(`已清空「${category}」分类下的评论`, 'success');
+  } catch (error) {
+    showToast(error.message || '清空失败', 'error');
+  }
+}
+
+// 关闭清空当前分类弹窗
+function closeClearCategoryModal() {
+  clearCategoryModal.classList.add('hidden');
+}
+
+// 清空当前分类弹窗 — 确定
+btnClearCategoryConfirm.addEventListener('click', confirmClearCategory);
+
+// 清空当前分类弹窗 — 取消
+btnClearCategoryCancel.addEventListener('click', closeClearCategoryModal);
+
+// 清空当前分类弹窗 — 点击遮罩关闭
+clearCategoryModal.addEventListener('click', (e) => {
+  if (e.target === clearCategoryModal) closeClearCategoryModal();
+});
+
 // 导入预览弹窗 — 取消
 btnPreviewCancel.addEventListener('click', () => {
   importPreviewModal.classList.add('hidden');
@@ -3662,11 +3707,15 @@ importFile.addEventListener('change', () => {
 // 全局点击：关闭所有分类下拉面板
 document.addEventListener('click', closeAllDropdowns);
 
-// 全局 Esc：按优先级关闭弹窗：清空 > 评论删除 > 分类删除 > 导入结果 > API 配置 > 取消内联编辑
+// 全局 Esc：按优先级关闭弹窗：清空 > 清空当前分类 > 评论删除 > 分类删除 > 导入结果 > API 配置 > 取消内联编辑
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!clearModal.classList.contains('hidden')) {
       closeClearModal();
+      return;
+    }
+    if (!clearCategoryModal.classList.contains('hidden')) {
+      closeClearCategoryModal();
       return;
     }
     if (!commentDeleteModal.classList.contains('hidden')) {

@@ -40,7 +40,7 @@ const DANGEROUS_FIELDS = new Set(['__proto__', 'prototype', 'constructor']);
 const ACTIONS = new Set([
   'saveComment', 'saveCommentGroup', 'deleteComment', 'updateNote', 'updateCategory', 'addCategory',
   'renameCategory', 'deleteCategory', 'reorderCategories', 'saveSummary', 'deleteSummary', 'importData',
-  'clearAll', 'resolveConflict'
+  'clearAll', 'clearCategory', 'resolveConflict'
 ]);
 
 const clone = value => structuredClone(value);
@@ -460,6 +460,19 @@ export async function mutate(state, message) {
     }
     case 'importData':
       return importData(state, message.data);
+    case 'clearCategory': {
+      return queueBatch(state, ({ records, append }) => {
+        const source = requireCategoryFromRecords(records, message.category);
+        for (const [id, comment] of Object.entries(records.comments)) {
+          if (!comment.deleted && comment.data.categoryId === source.id) {
+            append('comments', id, {}, { deleted: true });
+          }
+        }
+        if (records.summaries[source.id] && !records.summaries[source.id].deleted) {
+          append('summaries', source.id, {}, { deleted: true });
+        }
+      });
+    }
     case 'clearAll': {
       return queueBatch(state, ({ records, append }) => {
         for (const collection of ['comments', 'summaries']) {

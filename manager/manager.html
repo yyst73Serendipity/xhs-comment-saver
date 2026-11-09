@@ -109,6 +109,20 @@
         </div>
       </div>
 
+      <!-- 清空当前分类确认弹窗（默认隐藏） -->
+      <div class="modal-overlay hidden" id="clear-category-modal">
+        <div class="modal-dialog">
+          <div class="modal-title">清空当前分类</div>
+          <div class="modal-body">
+            确定清空「<span class="cat-name-highlight"></span>」分类下的所有评论吗？此操作不可恢复哦，建议先导出备份。
+          </div>
+          <div class="modal-actions">
+            <button class="btn-modal-cancel" id="btn-clear-category-cancel">取消</button>
+            <button class="btn-modal-confirm" id="btn-clear-category-confirm">确定</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 导入/导出结果弹窗（默认隐藏） -->
       <div class="modal-overlay hidden" id="result-modal">
         <div class="modal-dialog">
@@ -221,6 +235,7 @@
               <button class="sort-dropdown-option" type="button" data-value="oldest">最早收藏 <span class="sort-dropdown-check">✓</span></button>
             </div>
           </div>
+          <button class="btn-clear-category" id="btn-clear-category" type="button" title="清空当前分类下的所有评论">清空当前分类</button>
         </div>
 
         <!-- 评论列表 -->
