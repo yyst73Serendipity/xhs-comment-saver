@@ -73,6 +73,15 @@ test('作者缺失时不渲染空胶囊', () => {
   assert.match(managerScript, /if \(comment\.author\) metaLeft\.appendChild\(author\)/);
 });
 
+test('评论列表卡片保持内容高度并通过容器滚动', () => {
+  const cardFlexRule = managerCss.match(
+    /\.comment-list\s*>\s*\.comment-card,\s*\.comment-list\s*>\s*\.comment-group-card\s*\{([\s\S]*?)\}/
+  )?.[1] || '';
+
+  assert.notEqual(cardFlexRule, '', '评论列表直属卡片必须定义独立布局规则');
+  assert.match(cardFlexRule, /flex:\s*0\s+0\s+auto/);
+});
+
 test('清空当前分类按钮和确认弹窗存在', () => {
   assert.match(html, /id="btn-clear-category"/);
   assert.match(html, /id="clear-category-modal"/);

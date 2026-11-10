@@ -827,6 +827,12 @@ body {
   padding-bottom: 8px;
 }
 
+/* 列表溢出时保持卡片完整高度，由列表容器负责滚动。 */
+.comment-list > .comment-card,
+.comment-list > .comment-group-card {
+  flex: 0 0 auto;
+}
+
 /* ===== 评论卡片 ===== */
 .comment-card {
   background: var(--bg-card);
