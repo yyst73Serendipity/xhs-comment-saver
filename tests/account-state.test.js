@@ -148,6 +148,20 @@ test('清空当前分类只删除该分类评论并保留分类名', async () =>
   assert.deepEqual(texts, ['未分类评论']);
 });
 
+test('清空全部分类只删除评论并保留所有分类', async () => {
+  const state = await createState([
+    { commentId: 'a', text: '未分类评论', category: '未分类' },
+    { commentId: 'b', text: '好物评论', category: '好物' }
+  ], ['未分类', '好物'], {});
+
+  await mutate(state, { action: 'clearCategory', category: '全部' });
+
+  const projection = project(currentWorkspace(state));
+  assert.ok(projection.categories.includes('未分类'));
+  assert.ok(projection.categories.includes('好物'));
+  assert.equal(projection.comments.length, 0);
+});
+
 test('导入会在首次修改前完整校验输入', async () => {
   const state = await createState([], ['未分类'], {});
   activateAccount(state, { uid: 'a' });

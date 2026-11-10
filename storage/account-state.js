@@ -462,6 +462,15 @@ export async function mutate(state, message) {
       return importData(state, message.data);
     case 'clearCategory': {
       return queueBatch(state, ({ records, append }) => {
+        // 「全部」是聚合视图，清空所有分类的评论和总结，但保留所有分类
+        if (message.category === '全部') {
+          for (const collection of ['comments', 'summaries']) {
+            for (const [id, record] of Object.entries(records[collection])) {
+              if (!record.deleted) append(collection, id, {}, { deleted: true });
+            }
+          }
+          return;
+        }
         const source = requireCategoryFromRecords(records, message.category);
         for (const [id, comment] of Object.entries(records.comments)) {
           if (!comment.deleted && comment.data.categoryId === source.id) {

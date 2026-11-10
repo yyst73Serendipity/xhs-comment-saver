@@ -703,7 +703,7 @@ body {
   padding: 9px 16px;
   border: 1.5px solid rgba(214, 51, 51, 0.35);
   border-radius: var(--radius-sm);
-  background: #fff;
+  background: #fffdf9;
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 500;

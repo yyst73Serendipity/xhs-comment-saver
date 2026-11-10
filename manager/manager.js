@@ -231,8 +231,6 @@ function renderAll() {
   updateRightPanel();
   updateStorageQuota();
   cloudController?.setConflicts(comments, summaries);
-  // 「全部」不是真实分类，隐藏清空当前分类按钮
-  btnClearCategory.classList.toggle('hidden', currentCategory === '全部');
 }
 
 /**
