@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isConfigured, isOwnerConfigured } from '../auth/auth-guard.js';
+import { isConfigured, isOwnerConfigured, isStorageConfigured } from '../auth/auth-guard.js';
 
 function requireProjectId(value) {
   if (typeof value !== 'string' || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(value)) {
@@ -16,7 +16,7 @@ function requireProjectId(value) {
 
 /** 使用已校验项目 ID 构造不会经过 Shell 展开的 Firebase CLI 参数。 */
 export function firebaseCliArguments(projectId) {
-  return ['deploy', '--project', requireProjectId(projectId), '--only', 'firestore:rules,hosting'];
+  return ['deploy', '--project', requireProjectId(projectId), '--only', 'firestore:rules,storage,hosting'];
 }
 
 /** 首次绑定所有者前只部署登录桥，不触碰 Firestore Rules。 */
@@ -37,6 +37,7 @@ export async function deploy() {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   const projectId = requireProjectId(config.projectId);
   if (!isOwnerConfigured(config)) throw new Error('部署前必须配置有效的 ownerUid');
+  if (!isStorageConfigured(config)) throw new Error('部署前必须配置有效的 storageBucket');
 
   execFileSync(process.execPath, ['scripts/build.js'], {
     stdio: 'inherit',
@@ -46,6 +47,13 @@ export async function deploy() {
   if (builtRules.includes('__OWNER_UID__')) throw new Error('构建后的规则仍含所有者占位符，已停止部署');
   if (!builtRules.includes(`uid == '${config.ownerUid}'`)) {
     throw new Error('构建后的规则与当前所有者 UID 不一致，已停止部署');
+  }
+  const builtStorageRules = await readFile('dist/storage.rules', 'utf8');
+  if (builtStorageRules.includes('__OWNER_UID__')) {
+    throw new Error('构建后的 Storage 规则仍含所有者占位符，已停止部署');
+  }
+  if (!builtStorageRules.includes(`uid == '${config.ownerUid}'`)) {
+    throw new Error('构建后的 Storage 规则与当前所有者 UID 不一致，已停止部署');
   }
 
   const cliPath = fileURLToPath(new URL('../node_modules/firebase-tools/lib/bin/firebase.js', import.meta.url));

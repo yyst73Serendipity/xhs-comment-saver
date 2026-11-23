@@ -1,0 +1,32 @@
+/**
+ * 只允许配置中的唯一所有者访问私有评论图片，并限制路径、类型和大小。
+ */
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function owner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && uid == '__OWNER_UID__';
+    }
+
+    match /users/{uid}/comment-images/{commentId}/{hash} {
+      allow read: if owner(uid);
+      allow create: if owner(uid)
+        && commentId != '.'
+        && commentId != '..'
+        && commentId.matches('[A-Za-z0-9_%~+,.=@()\\-]{1,512}')
+        && hash.matches('[0-9a-f]{64}')
+        && request.resource.size > 0
+        && request.resource.size <= 10485760
+        && request.resource.contentType is string
+        && request.resource.contentType.matches('image/[A-Za-z0-9.+-]+');
+      allow delete: if owner(uid);
+      allow update: if false;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

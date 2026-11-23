@@ -3,6 +3,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { CloudStore } from '../sync/cloud-store.js';
 import { buildEnvironment, firebaseCliArguments, firebaseHostingArguments } from '../scripts/deploy.js';
 
@@ -119,12 +120,19 @@ test('拉取按服务器时间和文档 ID 分页，返回不超过 200 条', as
 
 test('部署命令使用经过校验的参数数组', () => {
   assert.deepEqual(firebaseCliArguments('xhs-owner-123'), [
-    'deploy', '--project', 'xhs-owner-123', '--only', 'firestore:rules,hosting'
+    'deploy', '--project', 'xhs-owner-123', '--only', 'firestore:rules,storage,hosting'
   ]);
   assert.throws(() => firebaseCliArguments('project; rm -rf data'), /projectId/);
   assert.deepEqual(firebaseHostingArguments('xhs-owner-123'), [
     'deploy', '--project', 'xhs-owner-123', '--only', 'hosting'
   ]);
+});
+
+test('部署前同时校验 Firestore 和 Storage 所有者规则', async () => {
+  const source = await readFile('scripts/deploy.js', 'utf8');
+  assert.match(source, /dist\/firestore\.rules/);
+  assert.match(source, /dist\/storage\.rules/);
+  assert.match(source, /isStorageConfigured/);
 });
 
 test('部署构建强制使用刚校验的配置并清除外部输出目录', () => {
