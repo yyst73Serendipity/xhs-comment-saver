@@ -87,6 +87,7 @@ await mkdir(hostingOutput, { recursive: true });
 
 // 管理页只复制公开运行文件，避免本机 API 配置或今后新增的密钥文件进入产物。
 const publicFiles = [
+  'background/media-store.js',
   'content/content.css',
   'content/content.js',
   'manager/api-config-core.js',

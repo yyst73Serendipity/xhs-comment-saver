@@ -20,6 +20,9 @@ let summaryGenerating = false;   // 是否正在 AI 生成
 let summaryEditingCategory = null; // 当前编辑器绑定的分类，避免切换后误写
 const summaryDrafts = globalThis.XHS_SUMMARY_STORE.createDraftStore(); // 保存失败的分类草稿
 let cloudController = null;      // 云同步面板控制器
+const mediaObjectUrls = new Set();
+const mediaStorePromise = import('../background/media-store.js').then(module => module.mediaStore);
+let mediaRenderGeneration = 0;
 
 /* ========== 拓扑图相关状态 ========== */
 let currentGraphView = 'graph';   // 'river' | 'grid' | 'dashboard' | 'graph'
@@ -179,6 +182,46 @@ async function sendAction(action, payload = {}) {
   if (!response?.success) throw new Error(response?.error || '后台暂时不可用，请重新加载扩展');
   return response.data;
 }
+
+/** 释放上一轮卡片渲染创建的图片对象地址。 */
+function releaseMediaObjectUrls() {
+  for (const url of mediaObjectUrls) URL.revokeObjectURL(url);
+  mediaObjectUrls.clear();
+}
+
+/** 从本机媒体仓库读取图片；缓存缺失时请后台从私有云端下载。 */
+async function loadPersistentImage(commentId, descriptor, image, onFailure) {
+  const generation = mediaRenderGeneration;
+  try {
+    const store = await mediaStorePromise;
+    let cached = await store.get(descriptor.hash);
+    if (!cached) {
+      await sendAction('cacheCommentImage', { id: commentId, hash: descriptor.hash });
+      cached = await store.get(descriptor.hash);
+    }
+    if (!cached?.blob) throw new Error('图片缓存不存在');
+    if (generation !== mediaRenderGeneration) return;
+    const objectUrl = URL.createObjectURL(cached.blob);
+    mediaObjectUrls.add(objectUrl);
+    image.src = objectUrl;
+  } catch {
+    if (generation !== mediaRenderGeneration) return;
+    const row = image.parentElement;
+    image.remove();
+    if (row && row.children.length === 0) row.remove();
+    onFailure();
+  }
+}
+
+function createMediaWarning(count, temporary = false) {
+  if (!temporary && (!Number.isSafeInteger(count) || count <= 0)) return null;
+  const warning = document.createElement('span');
+  warning.className = 'comment-card-media-warning';
+  warning.textContent = temporary ? '图片暂时无法加载' : `${count} 张图片保存失败`;
+  return warning;
+}
+
+window.addEventListener('beforeunload', releaseMediaObjectUrls);
 
 /** 重新读取当前访客或账号工作区，并刷新页面。 */
 async function reloadBusinessData() {
@@ -472,6 +515,8 @@ async function selectCategory(name) {
  * 评论组（相同 groupId）会聚合显示，后面的评论作为「上下文」缩进展示
  */
 function renderComments() {
+  mediaRenderGeneration += 1;
+  releaseMediaObjectUrls();
   commentList.innerHTML = '';
 
   // 先按分类过滤
@@ -647,6 +692,21 @@ function closeAllDropdowns() {
 function createCommentCard(comment) {
   const card = document.createElement('div');
   card.className = 'comment-card';
+  let metaLeft = null;
+  let link = null;
+  let temporaryMediaFailure = false;
+  let temporaryWarningShown = false;
+  const showTemporaryMediaWarning = () => {
+    if (!metaLeft) {
+      temporaryMediaFailure = true;
+      return;
+    }
+    if (temporaryWarningShown) return;
+    temporaryWarningShown = true;
+    const warning = createMediaWarning(0, true);
+    if (link) link.after(warning);
+    else metaLeft.appendChild(warning);
+  };
 
   // 评论文本（搜索高亮）
   const textEl = document.createElement('div');
@@ -658,13 +718,19 @@ function createCommentCard(comment) {
   if (comment.images && comment.images.length > 0) {
     const imagesRow = document.createElement('div');
     imagesRow.className = 'comment-card-images';
-    comment.images.forEach(url => {
+    comment.images.forEach(media => {
       const thumb = document.createElement('img');
-      thumb.src = url;
       thumb.loading = 'lazy';
-      // 小红书图片有 Referer 防盗链，去掉 Referer 才能在扩展页加载
-      thumb.referrerPolicy = 'no-referrer';
-      thumb.addEventListener('click', () => window.open(url, '_blank'));
+      if (typeof media === 'string') {
+        thumb.src = media;
+        // 旧小红书图片地址仍按原方式加载，兼容已有收藏。
+        thumb.referrerPolicy = 'no-referrer';
+      } else {
+        void loadPersistentImage(comment.id, media, thumb, showTemporaryMediaWarning);
+      }
+      thumb.addEventListener('click', () => {
+        if (thumb.src) window.open(thumb.src, '_blank');
+      });
       imagesRow.appendChild(thumb);
     });
     card.appendChild(imagesRow);
@@ -695,7 +761,7 @@ function createCommentCard(comment) {
   meta.className = 'comment-card-meta';
 
   // 左侧：作者 + 分类 + 链接
-  const metaLeft = document.createElement('div');
+  metaLeft = document.createElement('div');
   metaLeft.className = 'comment-card-meta-left';
 
   const author = document.createElement('span');
@@ -709,13 +775,20 @@ function createCommentCard(comment) {
 
   // 只有保存了原文链接时才显示
   if (comment.postUrl) {
-    const link = document.createElement('a');
+    link = document.createElement('a');
     link.className = 'comment-card-link';
     link.textContent = '查看原帖';
     link.href = comment.postUrl;
     link.target = '_blank';
     metaLeft.appendChild(link);
   }
+
+  const mediaWarning = createMediaWarning(comment.imageFailureCount);
+  if (mediaWarning) {
+    if (link) link.after(mediaWarning);
+    else metaLeft.appendChild(mediaWarning);
+  }
+  if (temporaryMediaFailure) showTemporaryMediaWarning();
 
   meta.appendChild(metaLeft);
 
@@ -883,6 +956,21 @@ function createCommentGroupCard(group) {
 
     const ctxBody = document.createElement('div');
     ctxBody.className = 'comment-context-body';
+    let ctxActions = null;
+    let link = null;
+    let temporaryMediaFailure = false;
+    let temporaryWarningShown = false;
+    const showTemporaryMediaWarning = () => {
+      if (!ctxActions) {
+        temporaryMediaFailure = true;
+        return;
+      }
+      if (temporaryWarningShown) return;
+      temporaryWarningShown = true;
+      const warning = createMediaWarning(0, true);
+      if (link) link.after(warning);
+      else ctxActions.appendChild(warning);
+    };
 
     const ctxText = document.createElement('div');
     ctxText.className = 'comment-context-text';
@@ -893,13 +981,18 @@ function createCommentGroupCard(group) {
     if (comment.images && comment.images.length > 0) {
       const imagesRow = document.createElement('div');
       imagesRow.className = 'comment-card-images';
-      comment.images.forEach(url => {
+      comment.images.forEach(media => {
         const thumb = document.createElement('img');
-        thumb.src = url;
         thumb.loading = 'lazy';
-        // 小红书图片有 Referer 防盗链，去掉 Referer 才能在扩展页加载
-        thumb.referrerPolicy = 'no-referrer';
-        thumb.addEventListener('click', () => window.open(url, '_blank'));
+        if (typeof media === 'string') {
+          thumb.src = media;
+          thumb.referrerPolicy = 'no-referrer';
+        } else {
+          void loadPersistentImage(comment.id, media, thumb, showTemporaryMediaWarning);
+        }
+        thumb.addEventListener('click', () => {
+          if (thumb.src) window.open(thumb.src, '_blank');
+        });
         imagesRow.appendChild(thumb);
       });
       ctxBody.appendChild(imagesRow);
@@ -926,11 +1019,27 @@ function createCommentGroupCard(group) {
     ctxCard.appendChild(ctxBody);
 
     // 操作栏
-    const ctxActions = document.createElement('div');
+    ctxActions = document.createElement('div');
     ctxActions.className = 'comment-context-actions';
 
     const ctxCatDropdown = createCatDropdown(comment);
     ctxActions.appendChild(ctxCatDropdown);
+
+    if (comment.postUrl) {
+      link = document.createElement('a');
+      link.className = 'comment-card-link';
+      link.textContent = '查看原帖';
+      link.href = comment.postUrl;
+      link.target = '_blank';
+      ctxActions.appendChild(link);
+    }
+
+    const mediaWarning = createMediaWarning(comment.imageFailureCount);
+    if (mediaWarning) {
+      if (link) link.after(mediaWarning);
+      else ctxActions.appendChild(mediaWarning);
+    }
+    if (temporaryMediaFailure) showTemporaryMediaWarning();
 
     const deleteBtn = document.createElement('button');
     deleteBtn.className = 'comment-card-delete';

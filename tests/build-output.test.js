@@ -69,6 +69,7 @@ test('未配置 Firebase 时构建安全且 AI 配置入口可用', async () => 
     assert.ok(await exists(join(outputDirectory, 'extension', 'manager', 'category-order.js')));
     assert.ok(await exists(join(outputDirectory, 'extension', 'manager', 'inspiration-theme.css')));
     assert.ok(await exists(join(outputDirectory, 'extension', 'manager', 'setup.html')));
+    assert.ok(await exists(join(outputDirectory, 'extension', 'background', 'media-store.js')));
   } finally {
     await rm(outputDirectory, { recursive: true, force: true });
   }

@@ -69,6 +69,20 @@ test('评论图片去除 Referer 以绕过小红书防盗链', () => {
   assert.match(managerScript, /referrerPolicy = 'no-referrer'/);
 });
 
+test('图片保存失败提示位于查看原帖后且使用蓝色正常字重', () => {
+  assert.match(managerScript, /link\.after\(mediaWarning\)/);
+  assert.match(managerScript, /imageFailureCount/);
+  assert.match(managerCss, /\.comment-card-media-warning\s*\{[\s\S]*color:\s*#[0-9a-fA-F]{6}/);
+  assert.match(managerCss, /\.comment-card-media-warning\s*\{[\s\S]*font-weight:\s*400/);
+});
+
+test('新图片从 IndexedDB 读取且缓存未命中时请求后台下载', () => {
+  assert.match(managerScript, /import\('\.\.\/background\/media-store\.js'\)/);
+  assert.match(managerScript, /cacheCommentImage/);
+  assert.match(managerScript, /URL\.createObjectURL/);
+  assert.match(managerScript, /URL\.revokeObjectURL/);
+});
+
 test('作者缺失时不渲染空胶囊', () => {
   assert.match(managerScript, /if \(comment\.author\) metaLeft\.appendChild\(author\)/);
 });
