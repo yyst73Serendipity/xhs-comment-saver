@@ -18,7 +18,7 @@ const DEFAULT_CATEGORIES = [...DEFAULT_CATEGORY_IDS.keys()];
 const ALLOWED_FIELDS = new Map([
   ['comments', new Set([
     'commentId', 'text', 'author', 'postUrl', 'postTitle', 'images', 'audio', 'groupId', 'groupIndex',
-    'categoryId', 'note', 'savedAt', 'key', 'legacyId', 'legacyKey'
+    'categoryId', 'note', 'savedAt', 'key', 'legacyId', 'legacyKey', 'imageFailureCount'
   ])],
   ['categories', new Set(['name', 'createdAt', 'updatedAt'])],
   ['summaries', new Set(['content', 'updatedAt', 'generatedBy', 'model', 'provider'])],
@@ -99,6 +99,7 @@ export function emptyWorkspace() {
       settings: Object.create(null)
     },
     pending: [],
+    pendingMediaDeletes: [],
     cursors: { comments: null, categories: null, summaries: null, settings: null },
     lastSync: 0,
     migrationIssues: [],
@@ -160,7 +161,8 @@ export async function commentIdentity(comment) {
   const text = normalizeText(comment?.text);
   const mediaIdentity = value => {
     if (typeof value === 'string') return normalizeText(value);
-    return value && typeof value.url === 'string' ? normalizeText(value.url) : '';
+    if (value && typeof value.url === 'string') return normalizeText(value.url);
+    return value && /^[0-9a-f]{64}$/.test(value.hash) ? `sha256:${value.hash}` : '';
   };
   const images = Array.isArray(comment?.images) ? comment.images.map(mediaIdentity).filter(Boolean) : [];
   const audioValues = Array.isArray(comment?.audio) ? comment.audio : [comment?.audio];
@@ -214,6 +216,9 @@ function legacyCommentData(source, categoryId) {
     audio: source.audio ?? null,
     groupId: source.groupId ?? null,
     groupIndex: Number.isFinite(source.groupIndex) ? source.groupIndex : null,
+    imageFailureCount: Number.isSafeInteger(source.imageFailureCount) && source.imageFailureCount >= 0
+      ? source.imageFailureCount
+      : 0,
     categoryId,
     ...(source.key == null ? {} : { key: source.key }),
     ...(source.id == null ? {} : { legacyId: source.id }),

@@ -14,6 +14,7 @@ import {
   visibleRecords
 } from './model.js';
 import {
+  IMAGE_FILE_LIMITS,
   SYNC_INPUT_LIMITS,
   requireRecordBudget,
   requireUtf8Boundary
@@ -29,7 +30,7 @@ const DEFAULT_CATEGORIES = [
 ];
 const COMMENT_FIELDS = [
   'commentId', 'text', 'author', 'postUrl', 'postTitle', 'images', 'audio', 'groupId', 'groupIndex',
-  'note', 'savedAt', 'key', 'legacyId', 'legacyKey'
+  'note', 'savedAt', 'key', 'legacyId', 'legacyKey', 'imageFailureCount'
 ];
 const COMMENT_INPUT_FIELDS = new Set([...COMMENT_FIELDS, 'id', 'category']);
 const COMMENT_STRING_FIELDS = [
@@ -75,6 +76,22 @@ function mediaUrl(value, label, allowObject = false) {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error();
   } catch {
     throw new Error(`${label} URL 无效`);
+  }
+}
+
+/** 校验旧图片 URL 或新图片文件描述。 */
+export function requireCommentImage(value) {
+  if (typeof value === 'string') {
+    mediaUrl(value, '评论图片');
+    return;
+  }
+  validateSafeFields(value, new Set(['hash', 'contentType', 'size']), '评论图片');
+  if (!/^[0-9a-f]{64}$/.test(value.hash)) throw new Error('评论图片哈希无效');
+  if (typeof value.contentType !== 'string' || !/^image\/[a-z0-9.+-]+$/i.test(value.contentType)) {
+    throw new Error('评论图片类型无效');
+  }
+  if (!Number.isSafeInteger(value.size) || value.size <= 0 || value.size > IMAGE_FILE_LIMITS.bytesPerImage) {
+    throw new Error('评论图片大小无效');
   }
 }
 
@@ -190,12 +207,16 @@ function commentPatch(comment, categoryId, extra = {}) {
   if (typeof comment.id === 'string') {
     requireUtf8Boundary(comment.id, '评论字段 id', SYNC_INPUT_LIMITS.commentStringBytes.id);
   }
+  if (Object.hasOwn(comment, 'imageFailureCount') && comment.imageFailureCount != null
+    && (!Number.isSafeInteger(comment.imageFailureCount) || comment.imageFailureCount < 0)) {
+    throw new Error('评论图片失败数量无效');
+  }
   if (Object.hasOwn(comment, 'images') && comment.images != null) {
     if (!Array.isArray(comment.images)) throw new Error('评论图片格式无效');
     if (comment.images.length > SYNC_INPUT_LIMITS.imagesPerComment) {
       throw new Error(`评论图片不能超过 ${SYNC_INPUT_LIMITS.imagesPerComment} 张`);
     }
-    for (const image of comment.images) mediaUrl(image, '评论图片');
+    for (const image of comment.images) requireCommentImage(image);
   }
   if (Object.hasOwn(comment, 'audio') && comment.audio != null) mediaUrl(comment.audio, '评论语音', true);
   const patch = {};

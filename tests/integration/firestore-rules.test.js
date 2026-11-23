@@ -113,19 +113,33 @@ test('拒绝会毒化本地模型的冲突、媒体和设置结构', async () =>
   }));
 });
 
-test('图片列表逐项校验并限制为一百张', async () => {
+test('图片列表兼容旧 URL 和文件描述并限制为十张', async () => {
   const envelope = { revision: 1, deleted: false, conflicts: [], updatedAt: serverTimestamp() };
-  await assertSucceeds(setDoc(ownerDoc('comments', 'one-hundred-images'), {
+  await assertSucceeds(setDoc(ownerDoc('comments', 'ten-images'), {
     ...envelope,
-    data: { images: Array.from({ length: 100 }, (_, index) => `https://example.com/${index}.jpg`) }
+    data: {
+      images: [
+        'https://example.com/legacy.jpg',
+        { hash: 'a'.repeat(64), contentType: 'image/webp', size: 1024 }
+      ],
+      imageFailureCount: 1
+    }
   }));
-  await assertFails(setDoc(ownerDoc('comments', 'one-hundred-one-images'), {
+  await assertFails(setDoc(ownerDoc('comments', 'eleven-images'), {
     ...envelope,
-    data: { images: Array.from({ length: 101 }, (_, index) => `https://example.com/${index}.jpg`) }
+    data: { images: Array.from({ length: 11 }, (_, index) => `https://example.com/${index}.jpg`) }
   }));
   await assertFails(setDoc(ownerDoc('comments', 'oversized-image-url'), {
     ...envelope,
     data: { images: [`https://example.com/${'x'.repeat(16_384)}`] }
+  }));
+  await assertFails(setDoc(ownerDoc('comments', 'invalid-image-descriptor'), {
+    ...envelope,
+    data: { images: [{ hash: 'bad', contentType: 'text/html', size: 0 }] }
+  }));
+  await assertFails(setDoc(ownerDoc('comments', 'invalid-failure-count'), {
+    ...envelope,
+    data: { imageFailureCount: -1 }
   }));
 });
 

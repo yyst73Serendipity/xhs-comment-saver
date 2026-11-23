@@ -428,12 +428,12 @@ test('导入两边单独合法但合并后超预算时保持账号状态不变',
     action: 'saveComment',
     data: {
       commentId: 'combined-budget',
-      text: 't'.repeat(100_000),
+      text: '字'.repeat(100_000),
       note: 'n'.repeat(100_000),
       author: 'a'.repeat(8_000),
       postTitle: 'p'.repeat(32_000),
       key: 'k'.repeat(16_000),
-      images: Array.from({ length: 100 }, (_, index) => `https://img.example/${index}/${'x'.repeat(2_500)}`)
+      images: Array.from({ length: 10 }, (_, index) => `https://img.example/${index}/${'x'.repeat(5_000)}`)
     }
   });
   const before = JSON.stringify(currentWorkspace(state));
@@ -492,4 +492,40 @@ test('清空两千条评论使用一次完整克隆并生成线性墓碑队列',
   assert.equal(workspaceCloneCount, 1);
   assert.equal(currentWorkspace(state).pending.filter(item => item.collection === 'comments').length, 2_000);
   assert.equal(performance.now() - startedAt < 5_000, true);
+});
+
+test('评论接受新图片描述并记录部分下载失败数量', async () => {
+  const state = await createState();
+  const saved = await mutate(state, {
+    action: 'saveComment',
+    data: {
+      commentId: 'media-1', text: '带图片', category: '未分类',
+      images: [{ hash: 'a'.repeat(64), contentType: 'image/webp', size: 1024 }],
+      imageFailureCount: 2
+    }
+  });
+  const comment = project(currentWorkspace(state)).comments.find(item => item.id === saved);
+  assert.deepEqual(comment.images, [
+    { hash: 'a'.repeat(64), contentType: 'image/webp', size: 1024 }
+  ]);
+  assert.equal(comment.imageFailureCount, 2);
+});
+
+test('评论拒绝非法图片描述和失败数量', async () => {
+  for (const images of [
+    [{ hash: 'bad', contentType: 'image/webp', size: 1 }],
+    [{ hash: 'a'.repeat(64), contentType: 'text/html', size: 1 }],
+    [{ hash: 'a'.repeat(64), contentType: 'image/png', size: 10 * 1024 * 1024 + 1 }]
+  ]) {
+    const state = await createState();
+    await assert.rejects(mutate(state, {
+      action: 'saveComment',
+      data: { commentId: crypto.randomUUID(), text: '非法图片', images }
+    }), /评论图片/);
+  }
+  const state = await createState();
+  await assert.rejects(mutate(state, {
+    action: 'saveComment',
+    data: { commentId: 'bad-count', text: '非法数量', imageFailureCount: -1 }
+  }), /失败数量/);
 });

@@ -5,7 +5,7 @@
 // Firestore 单文档上限为 1 MiB；这里保留约 30% 空间给字段名、索引和服务端元数据。
 export const SYNC_INPUT_LIMITS = Object.freeze({
   recordBytes: 700 * 1024,
-  imagesPerComment: 100,
+  imagesPerComment: 10,
   mediaUrlBytes: 16 * 1024,
   commentStringBytes: Object.freeze({
     id: 16 * 1024,
@@ -26,6 +26,12 @@ export const SYNC_INPUT_LIMITS = Object.freeze({
     model: 2 * 1024,
     provider: 256
   })
+});
+
+export const IMAGE_FILE_LIMITS = Object.freeze({
+  bytesPerImage: 10 * 1024 * 1024,
+  bytesPerComment: 50 * 1024 * 1024,
+  hashLength: 64
 });
 
 export const utf8Bytes = value => new TextEncoder().encode(value).byteLength;

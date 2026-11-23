@@ -788,3 +788,34 @@ test('重复迁移追加冲突后超预算会隔离该项并保留已有及后�
   assert.doesNotThrow(() => model.visibleRecords(state.guest));
   assert.equal(model.visibleRecords(state.guest).comments['comment-later-valid'].data.text, '后续有效评论');
 });
+
+test('空工作区包含持久化媒体清理队列', () => {
+  const workspace = model.emptyWorkspace();
+  assert.deepEqual(workspace.pendingMediaDeletes, []);
+});
+
+test('旧图片 URL 与新媒体描述在投影中同时保留', async () => {
+  const workspace = await model.migrateLegacy([{
+    commentId: 'mixed-media', text: '混合格式', category: '未分类',
+    images: [
+      'https://img.example/legacy.webp',
+      { hash: 'b'.repeat(64), contentType: 'image/webp', size: 2048 }
+    ],
+    imageFailureCount: 1
+  }], ['未分类'], {});
+  const comment = model.project(workspace).comments[0];
+  assert.equal(comment.images.length, 2);
+  assert.equal(comment.images[1].hash, 'b'.repeat(64));
+  assert.equal(comment.imageFailureCount, 1);
+});
+
+test('纯图片评论使用新媒体哈希生成稳定身份', async () => {
+  const source = {
+    postUrl: 'https://www.xiaohongshu.com/explore/media-only',
+    images: [{ hash: 'c'.repeat(64), contentType: 'image/png', size: 3 }]
+  };
+  const first = await model.commentIdentity(source);
+  const second = await model.commentIdentity(structuredClone(source));
+  assert.equal(first, second);
+  assert.match(first, /^fallback-[a-f0-9]{64}$/);
+});

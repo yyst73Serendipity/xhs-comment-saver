@@ -58,13 +58,37 @@ service cloud.firestore {
         && value.matches('https?://[^\\n]+');
     }
 
-    function validUrlList(values) {
+    function validImageDescriptor(value) {
+      return value is map
+        && value.keys().hasOnly(['hash', 'contentType', 'size'])
+        && value.hash is string
+        && value.hash.matches('[0-9a-f]{64}')
+        && value.contentType is string
+        && value.contentType.matches('image/[A-Za-z0-9.+-]+')
+        && value.size is int
+        && value.size > 0
+        && value.size <= 10485760;
+    }
+
+    function validImageAt(values, index) {
+      return values.size() <= index
+        || (values[index] is string && validUrl(values[index]))
+        || validImageDescriptor(values[index]);
+    }
+
+    function validImages(values) {
       return values is list
-        && values.size() <= 100
-        && (values.size() == 0
-          || values.join('\n').matches(
-            '^(https?://(?:(?:[^\\n]{1000}){0,15}[^\\n]{1,1000}|(?:[^\\n]{1000}){16}[^\\n]{1,376})(\\n|$))*$'
-          ));
+        && values.size() <= 10
+        && validImageAt(values, 0)
+        && validImageAt(values, 1)
+        && validImageAt(values, 2)
+        && validImageAt(values, 3)
+        && validImageAt(values, 4)
+        && validImageAt(values, 5)
+        && validImageAt(values, 6)
+        && validImageAt(values, 7)
+        && validImageAt(values, 8)
+        && validImageAt(values, 9);
     }
 
     function validAudioMap(value) {
@@ -84,7 +108,8 @@ service cloud.firestore {
     function validComment(data) {
       return data.keys().hasOnly([
           'commentId', 'text', 'author', 'postUrl', 'postTitle', 'images', 'audio', 'groupId',
-          'groupIndex', 'categoryId', 'note', 'savedAt', 'key', 'legacyId', 'legacyKey'
+          'groupIndex', 'categoryId', 'note', 'savedAt', 'key', 'legacyId', 'legacyKey',
+          'imageFailureCount'
         ])
         && optionalString(data, 'commentId', 512)
         && optionalString(data, 'text', 307200)
@@ -96,7 +121,9 @@ service cloud.firestore {
         && optionalString(data, 'key', 16384)
         && optionalString(data, 'legacyId', 16384)
         && optionalString(data, 'legacyKey', 16384)
-        && (!('images' in data) || validUrlList(data.images))
+        && (!('images' in data) || validImages(data.images))
+        && (!('imageFailureCount' in data)
+          || (data.imageFailureCount is int && data.imageFailureCount >= 0))
         && (!('audio' in data)
           || data.audio == null
           || (data.audio is string && validUrl(data.audio))
