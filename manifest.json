@@ -20,6 +20,8 @@
 
   "host_permissions": [
     "*://*.xiaohongshu.com/*",
+    "http://*.xhscdn.com/*",
+    "https://*.xhscdn.com/*",
     "https://*.googleapis.com/*"
   ],
 
