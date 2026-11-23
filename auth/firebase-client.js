@@ -14,7 +14,13 @@ export function firebaseClient() {
   if (!isConfigured(config)) return null;
   if (!client) {
     const app = initializeApp(config);
-    client = { app, auth: getAuth(app), db: getFirestore(app) };
+    const auth = getAuth(app);
+    client = {
+      app,
+      auth,
+      db: getFirestore(app),
+      getIdToken: async () => auth.currentUser?.getIdToken() || ''
+    };
   }
   return client;
 }

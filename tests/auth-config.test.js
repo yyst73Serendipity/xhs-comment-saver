@@ -51,6 +51,22 @@ test('无效所有者 UID 不得启用数据访问', () => {
   assert.equal(guard.isOwnerConfigured(value), false);
 });
 
+test('Storage 配置要求有效所有者和 bucket', () => {
+  const value = {
+    apiKey: 'key', authDomain: 'project.firebaseapp.com', projectId: 'project', appId: 'app',
+    authPageUrl: 'https://project.web.app', ownerUid: 'owner', storageBucket: 'project.firebasestorage.app'
+  };
+  assert.equal(guard.isStorageConfigured?.(value), true);
+  assert.equal(guard.isStorageConfigured?.({ ...value, storageBucket: 'bad/bucket' }), false);
+  assert.equal(guard.isStorageConfigured?.({ ...value, ownerUid: '' }), false);
+});
+
+test('Firebase 客户端暴露当前用户 ID Token 提供器', async () => {
+  const source = await readFile('auth/firebase-client.js', 'utf8');
+  assert.match(source, /getIdToken:\s*async\s*\(\)\s*=>/);
+  assert.match(source, /currentUser\?\.getIdToken\(\)/);
+});
+
 test('外部错误转换为明确的中文提示', () => {
   assert.equal(
     guard.friendlyError({ code: 'auth/network-request-failed' }),

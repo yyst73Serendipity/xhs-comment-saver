@@ -19,6 +19,13 @@ export function isOwnerConfigured(value) {
     && /^[A-Za-z0-9_-]{1,128}$/.test(value.ownerUid);
 }
 
+/** 判断配置是否足以访问私有 Firebase Storage。 */
+export function isStorageConfigured(value) {
+  return isOwnerConfigured(value)
+    && typeof value.storageBucket === 'string'
+    && /^[A-Za-z0-9._-]+$/.test(value.storageBucket);
+}
+
 /**
  * 只接受固定扩展、当前请求且签发时间在 0 到 120 秒内的认证响应。
  */
