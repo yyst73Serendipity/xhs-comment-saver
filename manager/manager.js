@@ -189,20 +189,30 @@ function releaseMediaObjectUrls() {
   mediaObjectUrls.clear();
 }
 
+/** 把媒体描述解析为可供页面和分享卡片使用的本机对象地址。 */
+async function resolvePersistentImageUrl(commentId, descriptor) {
+  const store = await mediaStorePromise;
+  let cached = await store.get(descriptor.hash);
+  if (!cached) {
+    await sendAction('cacheCommentImage', { id: commentId, hash: descriptor.hash });
+    cached = await store.get(descriptor.hash);
+  }
+  if (!cached?.blob) throw new Error('图片缓存不存在');
+  const objectUrl = URL.createObjectURL(cached.blob);
+  mediaObjectUrls.add(objectUrl);
+  return objectUrl;
+}
+
 /** 从本机媒体仓库读取图片；缓存缺失时请后台从私有云端下载。 */
 async function loadPersistentImage(commentId, descriptor, image, onFailure) {
   const generation = mediaRenderGeneration;
   try {
-    const store = await mediaStorePromise;
-    let cached = await store.get(descriptor.hash);
-    if (!cached) {
-      await sendAction('cacheCommentImage', { id: commentId, hash: descriptor.hash });
-      cached = await store.get(descriptor.hash);
+    const objectUrl = await resolvePersistentImageUrl(commentId, descriptor);
+    if (generation !== mediaRenderGeneration) {
+      mediaObjectUrls.delete(objectUrl);
+      URL.revokeObjectURL(objectUrl);
+      return;
     }
-    if (!cached?.blob) throw new Error('图片缓存不存在');
-    if (generation !== mediaRenderGeneration) return;
-    const objectUrl = URL.createObjectURL(cached.blob);
-    mediaObjectUrls.add(objectUrl);
     image.src = objectUrl;
   } catch {
     if (generation !== mediaRenderGeneration) return;
@@ -1347,13 +1357,19 @@ async function generateShareCard(comment, templateId = 'default') {
   const allImageData = await Promise.all(shareComments.map(c => {
     const imgs = c.images && c.images.length > 0 ? c.images.slice(0, 2) : [];
     if (imgs.length === 0) return [];
-    return Promise.all(imgs.map(url => {
+    return Promise.all(imgs.map(async media => {
+      let source;
+      try {
+        source = typeof media === 'string' ? media : await resolvePersistentImageUrl(c.id, media);
+      } catch {
+        return null;
+      }
       return new Promise(resolve => {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => resolve(img);
         img.onerror = () => resolve(null);
-        img.src = url;
+        img.src = source;
       });
     })).then(results => results.filter(r => r !== null));
   }));

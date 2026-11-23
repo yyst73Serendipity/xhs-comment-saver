@@ -83,6 +83,11 @@ test('新图片从 IndexedDB 读取且缓存未命中时请求后台下载', () 
   assert.match(managerScript, /URL\.revokeObjectURL/);
 });
 
+test('分享卡片同样把新媒体描述解析为本机图片地址', () => {
+  assert.match(managerScript, /resolvePersistentImageUrl/);
+  assert.match(managerScript, /generateShareCard[\s\S]*resolvePersistentImageUrl\(c\.id, media\)/);
+});
+
 test('作者缺失时不渲染空胶囊', () => {
   assert.match(managerScript, /if \(comment\.author\) metaLeft\.appendChild\(author\)/);
 });
