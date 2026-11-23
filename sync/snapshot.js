@@ -1,7 +1,7 @@
 /**
  * 合并云端分页快照，并保留由投影层重放的本地待上传操作。
  */
-import { COLLECTIONS } from '../storage/model.js';
+import { COLLECTIONS, queueMediaDeletes } from '../storage/model.js';
 
 function setOwn(target, key, value) {
   Object.defineProperty(target, key, {
@@ -23,6 +23,9 @@ export function applyPage(workspace, collection, page) {
     const previous = workspace.remote[collection][item.id];
     if (!previous || item.record.revision >= previous.revision) {
       setOwn(workspace.remote[collection], item.id, structuredClone(item.record));
+      if (collection === 'comments' && item.record.deleted) {
+        queueMediaDeletes(workspace, item.id, item.record.data?.images);
+      }
     }
   }
   if (page.cursor) workspace.cursors[collection] = structuredClone(page.cursor);

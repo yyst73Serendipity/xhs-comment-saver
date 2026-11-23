@@ -107,6 +107,23 @@ export function emptyWorkspace() {
   };
 }
 
+const mediaDescriptors = images => (Array.isArray(images) ? images : [])
+  .filter(image => image && typeof image === 'object' && /^[0-9a-f]{64}$/.test(image.hash));
+
+/** 把评论媒体加入可重试删除队列，并按评论与哈希去重。 */
+export function queueMediaDeletes(workspace, commentId, images) {
+  workspace.pendingMediaDeletes ||= [];
+  for (const descriptor of mediaDescriptors(images)) {
+    const duplicated = workspace.pendingMediaDeletes.some(item => (
+      item.commentId === commentId && item.descriptor?.hash === descriptor.hash
+    ));
+    if (!duplicated) {
+      workspace.pendingMediaDeletes.push({ commentId, descriptor: clone(descriptor) });
+    }
+  }
+  return workspace;
+}
+
 async function migrationReference(raw) {
   const serialized = JSON.stringify(raw) ?? String(raw);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized));

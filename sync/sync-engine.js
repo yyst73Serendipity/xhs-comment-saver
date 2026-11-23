@@ -8,7 +8,9 @@ import {
   emptyWorkspace,
   mergeGuest,
   migrationPreview,
-  project
+  project,
+  queueMediaDeletes,
+  visibleRecords
 } from '../storage/model.js';
 import { PAGE_SIZE } from './cloud-store.js';
 import { applyPage } from './snapshot.js';
@@ -20,6 +22,12 @@ export const SYNC_ACTIONS = new Set([
 const INITIAL_RETRY_DELAY = 30_000;
 const MAX_RETRY_DELAY = 60 * 60 * 1_000;
 const MAX_UPLOADS_PER_RUN = 100;
+const MAX_MEDIA_DELETES_PER_RUN = 100;
+
+const descriptors = images => (Array.isArray(images) ? images : [])
+  .filter(image => image && typeof image === 'object' && /^[0-9a-f]{64}$/.test(image.hash));
+
+export { queueMediaDeletes } from '../storage/model.js';
 
 function activeAccount(state, uid = state?.activeAccountUid) {
   if (!state || uid == null || !state.accounts?.[uid]?.workspace) throw new Error('请先登录 Google 账号');
@@ -44,7 +52,11 @@ function friendlySyncError(error) {
 export function applyAcknowledgement(state, capturedUid, operationId, record) {
   if (state?.activeAccountUid !== capturedUid || !state.accounts?.[capturedUid]?.workspace) return false;
   const account = state.accounts[capturedUid];
+  const operation = account.workspace.pending.find(item => item.id === operationId);
   account.workspace = acknowledge(account.workspace, operationId, record);
+  if (operation?.collection === 'comments' && operation.deleted && record?.deleted) {
+    queueMediaDeletes(account.workspace, operation.recordId, record.data?.images || operation.baseData?.images);
+  }
   return true;
 }
 
@@ -85,9 +97,10 @@ export function currentSyncStatus(state) {
     return { syncStatus: 'local', pending: 0, lastSync: 0, syncError: '' };
   }
   const workspace = activeAccount(state).workspace;
+  const pendingMedia = workspace.pendingMediaDeletes?.length || 0;
   return {
-    syncStatus: workspace.syncStatus || (workspace.pending.length ? 'pending' : 'synced'),
-    pending: workspace.pending.length,
+    syncStatus: workspace.syncStatus || (workspace.pending.length || pendingMedia ? 'pending' : 'synced'),
+    pending: workspace.pending.length + pendingMedia,
     lastSync: workspace.lastSync || 0,
     syncError: workspace.syncError || ''
   };
@@ -106,11 +119,14 @@ export function confirmMigration(state) {
 
 /** 以有限批次同步当前账号，并在失败后安排可恢复重试。 */
 export class SyncEngine {
-  constructor({ store, cloud, alarms, logger = console, now = Date.now, onDataChanged = async () => {} }) {
+  constructor({ store, cloud, alarms, mediaStore, storage, logger = console, now = Date.now,
+    onDataChanged = async () => {} }) {
     if (!store || !cloud || !alarms) throw new Error('同步服务尚未初始化');
     this.store = store;
     this.cloud = cloud;
     this.alarms = alarms;
+    this.mediaStore = mediaStore;
+    this.storage = storage;
     this.logger = logger;
     this.now = now;
     this.onDataChanged = onDataChanged;
@@ -180,6 +196,7 @@ export class SyncEngine {
       for (const operation of operations) {
         const current = await this.store.read();
         if (current.activeAccountUid !== capturedUid) return { aborted: true, pending: 0 };
+        await this.uploadOperationMedia(capturedUid, operation);
         const record = await this.cloud.commit(capturedUid, operation);
         const applied = await this.store.update(state => (
           applyAcknowledgement(state, capturedUid, operation.id, record)
@@ -188,18 +205,22 @@ export class SyncEngine {
         await this.notifyDataChanged();
       }
 
+      const cleanup = await this.processMediaDeletes(capturedUid);
+      if (cleanup.aborted) return { aborted: true, pending: 0 };
+
       const pending = await this.store.update(state => {
         if (state.activeAccountUid !== capturedUid) return null;
         const account = activeAccount(state, capturedUid);
         const workspace = account.workspace;
         workspace.syncRetryDelay = INITIAL_RETRY_DELAY;
         workspace.syncError = '';
-        workspace.syncStatus = workspace.pending.length ? 'pending' : 'synced';
-        if (!workspace.pending.length) {
+        const remaining = workspace.pending.length + (workspace.pendingMediaDeletes?.length || 0);
+        workspace.syncStatus = remaining ? 'pending' : 'synced';
+        if (!remaining) {
           workspace.lastSync = this.now();
           if (account.migrationConfirmed) account.migrationComplete = true;
         }
-        return workspace.pending.length;
+        return remaining;
       });
       if (pending == null) return { aborted: true, pending: 0 };
       if (pending > 0) await this.alarms.create(SYNC_ALARM, { when: this.now() + INITIAL_RETRY_DELAY });
@@ -211,6 +232,51 @@ export class SyncEngine {
       this.logger.error('[评论收藏] 云同步失败:', error?.code || error?.name || 'unknown');
       throw new Error(message, { cause: error });
     }
+  }
+
+  /** 评论写入 Firestore 前，先确保所有新媒体对象已经上传。 */
+  async uploadOperationMedia(capturedUid, operation) {
+    if (operation.collection !== 'comments' || operation.deleted) return;
+    const images = descriptors(operation.patch.images);
+    if (!images.length) return;
+    if (!this.storage) throw new Error('Firebase Storage 尚未配置');
+    if (!this.mediaStore) throw new Error('图片本地仓库尚未初始化');
+    for (const descriptor of images) {
+      const cached = await this.mediaStore.get(descriptor.hash);
+      if (!cached?.blob) throw new Error('待上传图片本机文件不存在');
+      await this.storage.ensureUploaded(capturedUid, operation.recordId, descriptor, cached.blob);
+    }
+  }
+
+  /** 墓碑落盘后处理有限批次的云端媒体删除，并在无引用时清理本机文件。 */
+  async processMediaDeletes(capturedUid) {
+    const initial = await this.store.read();
+    if (initial.activeAccountUid !== capturedUid) return { aborted: true };
+    const tasks = (activeAccount(initial, capturedUid).workspace.pendingMediaDeletes || [])
+      .slice(0, MAX_MEDIA_DELETES_PER_RUN);
+    if (!tasks.length) return { aborted: false };
+    if (!this.storage) throw new Error('Firebase Storage 尚未配置');
+    for (const task of tasks) {
+      const current = await this.store.read();
+      if (current.activeAccountUid !== capturedUid) return { aborted: true };
+      await this.storage.remove(capturedUid, task.commentId, task.descriptor);
+      const latest = await this.store.read();
+      if (latest.activeAccountUid !== capturedUid) return { aborted: true };
+      if (!stateReferencesHash(latest, task.descriptor.hash)) {
+        if (!this.mediaStore) throw new Error('图片本地仓库尚未初始化');
+        await this.mediaStore.remove(task.descriptor.hash);
+      }
+      const applied = await this.store.update(state => {
+        if (state.activeAccountUid !== capturedUid) return false;
+        const workspace = activeAccount(state, capturedUid).workspace;
+        workspace.pendingMediaDeletes = (workspace.pendingMediaDeletes || []).filter(item => !(
+          item.commentId === task.commentId && item.descriptor?.hash === task.descriptor.hash
+        ));
+        return true;
+      });
+      if (!applied) return { aborted: true };
+    }
+    return { aborted: false };
   }
 
   async recordFailure(capturedUid, error) {
@@ -235,6 +301,15 @@ export class SyncEngine {
       this.logger.warn?.('[评论收藏] 云端数据已落盘，但页面刷新通知失败:', error?.name || 'unknown');
     }
   }
+}
+
+function stateReferencesHash(state, hash) {
+  const workspaces = [state.guest, ...Object.values(state.accounts || {}).map(account => account.workspace)];
+  return workspaces.some(workspace => {
+    const comments = workspace ? Object.values(visibleRecords(workspace).comments) : [];
+    return comments.some(comment => !comment.deleted && descriptors(comment.data?.images)
+      .some(descriptor => descriptor.hash === hash));
+  });
 }
 
 /** 创建后台同步动作分发器。 */
