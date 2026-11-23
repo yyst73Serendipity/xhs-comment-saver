@@ -12,7 +12,10 @@ service firebase.storage {
 
     match /users/{uid}/comment-images/{commentId}/{hash} {
       allow read: if owner(uid);
-      allow create: if owner(uid)
+      // Storage Rules 只有 read/write 方法；resource == null 才能保证首次创建而非覆盖。
+      allow write: if owner(uid)
+        && resource == null
+        && request.resource != null
         && commentId != '.'
         && commentId != '..'
         && commentId.matches('[A-Za-z0-9_%~+,.=@()\\-]{1,512}')
@@ -21,8 +24,9 @@ service firebase.storage {
         && request.resource.size <= 10485760
         && request.resource.contentType is string
         && request.resource.contentType.matches('image/[A-Za-z0-9.+-]+');
-      allow delete: if owner(uid);
-      allow update: if false;
+      allow write: if owner(uid)
+        && resource != null
+        && request.resource == null;
     }
 
     match /{allPaths=**} {
