@@ -17,7 +17,8 @@
 - Storage 上传成功后才能提交引用它的 Firestore 评论；上传和删除失败必须保留状态并重试。
 - 卡片失败提示放在“查看原帖”后；没有链接时放在分类按钮后；蓝色、`font-weight: 400`。
 - 旧字符串 URL 与新媒体描述必须兼容；评论稳定标识不得因媒体格式改变。
-- 不公开 Storage 下载令牌，不把 ID Token、完整临时签名 URL 或图片二进制写入日志。
+- Firebase Storage 会为客户端上传自动生成下载令牌；扩展不得读取、保存、展示或记录该令牌，也不得生成带令牌的公开链接。
+- 不把 ID Token、完整临时签名 URL 或图片二进制写入日志。
 - 不新增 npm 依赖，不处理语音持久化，不引入 Cloud Functions。
 - 新增代码文件顶部必须有中文多行注释；核心函数和关键边界必须有中文注释。
 - 每项生产代码必须先有按预期失败的测试；每项任务独立提交，提交信息使用中文 `类型: 简述`。
@@ -1264,7 +1265,7 @@ Expected: Node 测试与 Firestore/Storage Emulator 集成测试全部通过。
 1. 在 Firebase 控制台启用 Storage，并确认区域与项目要求一致。
 2. 把控制台 Web 配置中的 `storageBucket` 原样写入 `config/firebase.local.json`。
 3. 首次取得 `ownerUid` 后运行 `npm run deploy`，同时部署 Firestore Rules、Storage Rules 和 Hosting。
-4. Storage 中的评论图片保持私有；不要在控制台生成公开下载令牌。
+4. 扩展只使用 Firebase ID Token 访问 Storage；不要在控制台复制或分享自动生成的对象下载链接。
 5. 本地规则验证使用 `npm run test:integration`，需要 Java，并会同时启动 Firestore 与 Storage Emulator。
 ```
 
@@ -1316,7 +1317,7 @@ git status --short --branch
 检查以下事项：
 
 - 没有 ID Token、Firebase 本机配置、完整临时签名 URL 或图片二进制进入 Git。
-- 没有公开 Storage 下载 URL。
+- 没有读取、保存、展示或记录 Firebase 自动生成的下载令牌，也没有生成带令牌的公开下载 URL。
 - 所有新文件名符合 kebab-case，测试均位于 `tests/`。
 - 所有生产文件具有中文顶部注释，关键日志为中文。
 - 工作区干净；当前分支只领先远程计划内提交。

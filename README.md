@@ -7,7 +7,9 @@
 **评论收藏**
 - 小红书帖子评论区自动注入收藏按钮，支持单条或批量勾选收藏
 - 收藏时选择分类，一键保存评论正文、作者、帖子链接
-- 自动提取评论中的配图（支持多图）和语音（<audio> 标签）
+- 自动提取评论中的配图（每条最多 10 张）和语音（<audio> 标签）
+- 新收藏的评论图片会在临时链接失效前由后台下载到本机 IndexedDB；登录后上传到私有 Firebase Storage，其他设备按需下载并缓存
+- 单张图片保存失败不影响评论正文；卡片会在“查看原帖”后以蓝色正常字重显示失败数量
 - 相同帖子批量收藏的评论共享同一「评论组」，管理页聚合展示
 
 **分类管理**
@@ -48,7 +50,7 @@
 - 首次旧数据迁移失败时，仅把失败评论、分类或总结的完整原文与中文原因写入版本化状态的 `migrationQuarantine`；兼容投影覆盖旧键后仍可恢复或供后续导出，成功数据不会在隔离区重复备份
 - `chrome.storage.local` 作为本地工作副本，访客与每个 Google UID 使用独立命名空间；切换账号只切换当前空间，不会把访客数据或其他账号的待上传修改自动搬入
 - 访客修改只在本机落盘，不产生云端队列；登录账号的评论、分类、总结与顺序修改会进入独立待上传队列，导入数据也遵循同一规则
-- 评论与总结在入队前按 UTF-8 字节校验：包含冲突与版本包装的完整记录最多 700 KiB、单条评论最多 100 张图片、媒体 URL 最多 16 KiB，正文、笔记及总结元数据另有逐字段上限；这些常量将由 Firestore Rules 使用相同或更严格的边界
+- 评论与总结在入队前按 UTF-8 字节校验：包含冲突与版本包装的完整记录最多 700 KiB、单条评论最多 10 张图片、旧媒体 URL 最多 16 KiB，正文、笔记及总结元数据另有逐字段上限；这些常量由 Firestore Rules 使用相同或更严格的边界
 - 本地写入通过串行存储层提交，版本化状态和旧界面兼容投影在同一次 `chrome.storage.local.set` 中更新；同步引擎负责 Firestore 增量拉取、队列上传和失败续传
 - Service Worker 已统一通过账号存储层处理评论、分类和总结的读取与修改，并继续返回现有内容脚本和管理页可直接使用的卡片、分类及总结结构
 - 数据修改后会通知已打开的小红书页面重新读取收藏 ID 和组合键，无需刷新页面即可更新收藏标记；私人笔记和总结不会写入小红书页面 DOM
@@ -64,6 +66,8 @@
 - 首次登录可预览本机访客数据迁移数量；“确认迁移”只有在 JSON 备份下载后才可点击，原访客工作区仍保留在本机
 - 私人笔记或 AI 总结在多设备并发编辑时会保留另一版本，管理页可逐项比较并选择最终内容
 - “清除本机缓存”只清当前账号已下载的云快照并重新拉取；存在待上传修改时会拒绝清理，避免丢失尚未同步的数据
+- 图片同步遵循“Storage 文件先上传、Firestore 评论后提交”；跨设备缓存未命中时使用 Firebase ID Token 下载受规则保护的对象，扩展不会读取、保存或展示 Firebase 自动生成的下载令牌
+- 删除评论后先同步 Firestore 墓碑，再幂等删除对应 Storage 对象；失败任务由同步闹钟重试，仅在没有其他评论引用同一哈希时删除本机图片缓存
 
 **AI 总结**
 - 右侧面板上半部分，按分类存储 Markdown 总结笔记
@@ -89,14 +93,15 @@
 ```
 xhs-comment-saver/
 ├── package.json                  # 测试、构建、模拟器与部署命令
-├── firebase.json                 # Firestore Emulator 与 Hosting 配置
+├── firebase.json                 # Firestore/Storage Emulator 与 Hosting 配置
 ├── firestore.rules               # 个人所有者访问和字段边界规则
+├── storage.rules                 # 私有评论图片的所有者、类型和大小规则
 ├── manifest.json                 # Chrome 扩展配置（Manifest V3）
 ├── .env.example                  # 旧版 API 配置迁移模板（不进入构建产物）
 ├── auth/
 │   ├── auth-guard.js             # Firebase 配置、认证消息边界和中文错误转换
 │   ├── auth-service.js           # Google 登录、所有者校验和账号状态分发
-│   └── firebase-client.js        # 延迟初始化 Firebase Auth 与 Firestore
+│   └── firebase-client.js        # 延迟初始化 Firebase Auth、Firestore 与令牌提供器
 ├── auth-page/
 │   ├── index.html                # 部署到 Firebase Hosting 的登录桥页面
 │   └── sign-in.js                # Google 弹窗登录和最小令牌回传
@@ -111,6 +116,7 @@ xhs-comment-saver/
 ├── sync/
 │   ├── cloud-store.js            # Firestore 幂等事务与增量分页读取
 │   ├── snapshot.js               # 云端分页与本地快照合并
+│   ├── storage-client.js         # Firebase Storage 私有 REST 客户端
 │   └── sync-engine.js            # 有界同步、账号保护、迁移与重试调度
 ├── storage/
 │   ├── model.js                  # 评论、分类、总结的版本化模型与旧数据迁移
@@ -123,6 +129,9 @@ xhs-comment-saver/
 │   ├── icon-128.png              # 扩展图标 128x128
 ├── background/                   # Service Worker
 │   ├── background.js             # 存储初始化、消息响应与页面数据变更通知
+│   ├── image-persistence.js      # 下载临时图片、校验边界并生成内容哈希
+│   ├── media-dispatch.js         # 收藏预处理和跨设备图片缓存入口
+│   ├── media-store.js            # IndexedDB 图片二进制仓库
 │   └── local-dispatch.js         # 统一业务分发与旧版消息返回结构适配
 ├── offscreen/
 │   ├── offscreen.html            # 扩展隐藏认证文档
@@ -167,7 +176,8 @@ xhs-comment-saver/
 │   ├── recovery-export.test.js    # 后台失效时的新版、旧版数据恢复导出测试
 │   ├── category-order.test.js      # 固定系统分类与自定义分类拖拽顺序测试
 │   ├── integration/
-│   │   └── firestore-rules.test.js # Firestore Emulator 安全规则测试
+│   │   ├── firestore-rules.test.js # Firestore Emulator 安全规则测试
+│   │   └── storage-rules.test.js   # Storage Emulator 私有媒体规则测试
 │   └── storage.test.html         # 存储操作单元测试
 
 ```
@@ -224,7 +234,7 @@ xhs-comment-saver/
 - **配置帮助**：点击顶部「配置帮助」会在新标签页打开 Firebase 新手手册，说明独立项目创建、登录、UID 绑定、部署、迁移和换机验证流程
 - **迁移本机收藏**：登录后点击「迁移本机数据」，先下载 JSON 备份，随后点击「确认迁移」；迁移数据进入当前 Google 账号的同步队列
 - **处理冲突**：顶部出现「处理冲突」时，逐项查看当前版本和另一台设备版本，并选择要保留的内容
-- **换电脑恢复**：在新电脑加载相同构建版扩展并登录同一 Google 账号，点击「立即同步」即可拉取该账号的评论、分类、笔记和总结
+- **换电脑恢复**：在新电脑加载相同构建版扩展并登录同一 Google 账号，点击「立即同步」即可拉取该账号的评论、分类、笔记、总结和评论图片
 
 完整的项目创建、Google 登录、Firestore、首次取得 UID 和部署步骤见 [Firebase 配置指南](docs/firebase-setup.md)。
 
@@ -246,7 +256,7 @@ xhs-comment-saver/
 
 ### 运行测试
 
-运行 `npm test` 执行 Node.js 自动测试。安装 Java 后可运行 `npm run test:integration`，由 Firebase Emulator 验证所有者访问、字段类型、集合白名单和服务器时间规则。构建产物测试只允许使用系统临时目录下带专用前缀的独立目录并自动清理，不会覆盖可交付的 `dist`；正式构建只能输出到项目内固定的 `dist`。原有浏览器存储测试仍可在源码模式下打开 `chrome-extension://<扩展ID>/tests/storage.test.html` 执行。
+运行 `npm test` 执行 Node.js 自动测试。安装 Java 后可运行 `npm run test:integration`，由 Firestore 与 Storage Emulator 验证所有者访问、字段类型、集合白名单、服务器时间和私有图片对象规则。构建产物测试只允许使用系统临时目录下带专用前缀的独立目录并自动清理，不会覆盖可交付的 `dist`；正式构建只能输出到项目内固定的 `dist`。原有浏览器存储测试仍可在源码模式下打开 `chrome-extension://<扩展ID>/tests/storage.test.html` 执行。
 
 ### Firebase 构建配置
 
@@ -254,16 +264,17 @@ xhs-comment-saver/
 
 构建会同时生成 `dist/extension` 和 `dist/hosting`。管理页已接入 `cloudLogin`、`cloudLogout`、`cloudStatus`、手动同步、迁移和缓存重拉入口；在部署 Hosting、启用 Google 登录并填写 `ownerUid` 前，扩展仍以本地模式运行。基础 Firebase 配置完成但尚未填写 `ownerUid` 时，管理页只开放登录和退出登录；从 Firebase Authentication 用户列表取得 UID 并填入配置、重新构建后，才开放云数据按钮，其他 Google 账号随后会被扩展拒绝。
 
-首次配置时保持 `ownerUid` 为空，运行 `npm run deploy:hosting` 只部署登录桥，加载 `dist/extension` 并完成登录，再从 Firebase 控制台的 Authentication 用户列表复制真实 UID。把 UID 写回配置后运行 `npm run deploy`；部署脚本会重新构建并确认 `dist/firestore.rules` 不含所有者占位符，再通过项目内 Firebase CLI 参数数组部署 Firestore Rules 与 Hosting。不要把本机配置加入 Git，详细顺序见 [Firebase 配置指南](docs/firebase-setup.md)。
+首次配置时保持 `ownerUid` 为空，运行 `npm run deploy:hosting` 只部署登录桥，加载 `dist/extension` 并完成登录，再从 Firebase 控制台的 Authentication 用户列表复制真实 UID。随后在 Firebase 控制台启用 Storage，把 UID 写回配置并运行 `npm run deploy`；部署脚本会重新构建并确认 `dist/firestore.rules` 与 `dist/storage.rules` 不含所有者占位符，再通过项目内 Firebase CLI 参数数组部署 Firestore Rules、Storage Rules 与 Hosting。不要把本机配置加入 Git，详细顺序见 [Firebase 配置指南](docs/firebase-setup.md)。
 
 ## 技术栈
 
 - Chrome Extension Manifest V3
 - 纯 HTML / CSS / JavaScript（无框架依赖）
-- Firebase Web SDK（Google 登录与 Firestore 云同步基础）
+- Firebase Web SDK（Google 登录与 Firestore 云同步基础）及 Firebase Storage REST API（私有图片同步）
 - esbuild（生成 `dist/extension` 可加载目录）
 - Node.js 原生测试运行器、Firebase Emulator 测试工具
 - Canvas 2D（河流图 / 网格图 / 关系图谱绘制）
 - 力导向布局算法（Fruchterman-Reingold 简化版）
 - chrome.storage.local 本地存储
+- IndexedDB 评论图片二进制缓存
 - LLM API（Anthropic / OpenAI / OpenAI 兼容，用于 AI 总结）

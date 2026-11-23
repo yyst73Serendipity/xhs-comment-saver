@@ -83,7 +83,7 @@ Firebase Web Storage SDK 的浏览器构建依赖 `XMLHttpRequest`，不能直�
 3. 本机没有缓存时，后台携带当前用户 ID Token 下载私有 Storage 对象并写入 IndexedDB。
 4. 后台把 `ArrayBuffer`、`contentType` 返回管理页；管理页创建 Blob URL 显示图片，并在重新渲染或页面卸载时释放 URL。
 
-不生成公开下载令牌，不把认证信息写入评论数据或 DOM。
+Firebase Storage 客户端上传会由服务端自动生成下载令牌。扩展不读取、保存或展示该令牌，不生成带令牌的公开链接，也不把认证信息写入评论数据或 DOM；所有扩展内访问都携带当前用户 ID Token。
 
 访客模式同样先下载并缓存图片。用户以后确认迁移到 Google 账号时，同步引擎使用当前 UID 上传访客评论引用的 Blob，再提交评论记录。
 
