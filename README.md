@@ -8,7 +8,8 @@
 - 小红书帖子评论区自动注入收藏按钮，支持单条或批量勾选收藏
 - 收藏时选择分类，一键保存评论正文、作者、帖子链接
 - 自动提取评论中的配图（每条最多 10 张）和语音（<audio> 标签）
-- 新收藏的评论图片会在临时链接失效前由后台下载到本机 IndexedDB；登录后上传到私有 Firebase Storage，其他设备按需下载并缓存
+- 新收藏的评论图片会在临时链接失效前由后台下载到本机 IndexedDB；卡片显示缩略图，登录后随评论通过 Firestore 同步，支持 Firebase Spark 方案
+- 本机有原图的卡片可点「导出原图」并选择文件夹；换设备只能看到已同步的缩略图
 - 单张图片保存失败不影响评论正文；卡片会在“查看原帖”后以蓝色正常字重显示失败数量
 - 相同帖子批量收藏的评论共享同一「评论组」，管理页聚合展示
 
@@ -66,8 +67,8 @@
 - 首次登录可预览本机访客数据迁移数量；“确认迁移”只有在 JSON 备份下载后才可点击，原访客工作区仍保留在本机
 - 私人笔记或 AI 总结在多设备并发编辑时会保留另一版本，管理页可逐项比较并选择最终内容
 - “清除本机缓存”只清当前账号已下载的云快照并重新拉取；存在待上传修改时会拒绝清理，避免丢失尚未同步的数据
-- 图片同步遵循“Storage 文件先上传、Firestore 评论后提交”；图片对象使用固定哈希路径且禁止覆盖，跨设备缓存未命中时使用 Firebase ID Token 下载受规则保护的对象，扩展不会读取、保存或展示 Firebase 自动生成的下载令牌
-- 删除评论后先同步 Firestore 墓碑，再幂等删除对应 Storage 对象；失败任务由同步闹钟重试，仅在没有其他评论引用同一哈希时删除本机图片缓存
+- 缩略图最长边最多 320 像素，单张编码最多 16 KiB；无法生成缩略图或评论文档达到容量上限时，正文仍可同步
+- 删除评论后同步 Firestore 墓碑并清理本机无引用的原图；手动导出到文件夹的图片由用户自行管理
 
 **AI 总结**
 - 右侧面板上半部分，按分类存储 Markdown 总结笔记
@@ -116,7 +117,7 @@ xhs-comment-saver/
 ├── sync/
 │   ├── cloud-store.js            # Firestore 幂等事务与增量分页读取
 │   ├── snapshot.js               # 云端分页与本地快照合并
-│   ├── storage-client.js         # Firebase Storage 私有 REST 客户端
+│   ├── storage-client.js         # 旧 Storage 方案客户端，当前扩展不启用
 │   └── sync-engine.js            # 有界同步、账号保护、迁移与重试调度
 ├── storage/
 │   ├── model.js                  # 评论、分类、总结的版本化模型与旧数据迁移
@@ -130,7 +131,8 @@ xhs-comment-saver/
 ├── background/                   # Service Worker
 │   ├── background.js             # 存储初始化、消息响应与页面数据变更通知
 │   ├── image-persistence.js      # 下载临时图片、校验边界并生成内容哈希
-│   ├── media-dispatch.js         # 收藏预处理和跨设备图片缓存入口
+│   ├── image-thumbnail.js        # 生成有尺寸和大小限制的 WebP 缩略图
+│   ├── media-dispatch.js         # 收藏消息的本机媒体预处理
 │   ├── media-store.js            # IndexedDB 图片二进制仓库
 │   └── local-dispatch.js         # 统一业务分发与旧版消息返回结构适配
 ├── offscreen/
@@ -234,7 +236,7 @@ xhs-comment-saver/
 - **配置帮助**：点击顶部「配置帮助」会在新标签页打开 Firebase 新手手册，说明独立项目创建、登录、UID 绑定、部署、迁移和换机验证流程
 - **迁移本机收藏**：登录后点击「迁移本机数据」，先下载 JSON 备份，随后点击「确认迁移」；迁移数据进入当前 Google 账号的同步队列
 - **处理冲突**：顶部出现「处理冲突」时，逐项查看当前版本和另一台设备版本，并选择要保留的内容
-- **换电脑恢复**：在新电脑加载相同构建版扩展并登录同一 Google 账号，点击「立即同步」即可拉取该账号的评论、分类、笔记、总结和评论图片
+- **换电脑恢复**：在新电脑加载相同构建版扩展并登录同一 Google 账号，点击「立即同步」即可拉取评论、分类、笔记、总结和已同步的缩略图
 
 完整的项目创建、Google 登录、Firestore、首次取得 UID 和部署步骤见 [Firebase 配置指南](docs/firebase-setup.md)。
 
@@ -264,13 +266,13 @@ xhs-comment-saver/
 
 构建会同时生成 `dist/extension` 和 `dist/hosting`。管理页已接入 `cloudLogin`、`cloudLogout`、`cloudStatus`、手动同步、迁移和缓存重拉入口；在部署 Hosting、启用 Google 登录并填写 `ownerUid` 前，扩展仍以本地模式运行。基础 Firebase 配置完成但尚未填写 `ownerUid` 时，管理页只开放登录和退出登录；从 Firebase Authentication 用户列表取得 UID 并填入配置、重新构建后，才开放云数据按钮，其他 Google 账号随后会被扩展拒绝。
 
-首次配置时保持 `ownerUid` 为空，运行 `npm run deploy:hosting` 只部署登录桥，加载 `dist/extension` 并完成登录，再从 Firebase 控制台的 Authentication 用户列表复制真实 UID。随后在 Firebase 控制台启用 Storage，把 UID 写回配置并运行 `npm run deploy`；部署脚本会重新构建并确认 `dist/firestore.rules` 与 `dist/storage.rules` 不含所有者占位符，再通过项目内 Firebase CLI 参数数组部署 Firestore Rules、Storage Rules 与 Hosting。不要把本机配置加入 Git，详细顺序见 [Firebase 配置指南](docs/firebase-setup.md)。
+首次配置时保持 `ownerUid` 为空，运行 `npm run deploy:hosting` 只部署登录桥，加载 `dist/extension` 并完成登录，再从 Firebase 控制台的 Authentication 用户列表复制真实 UID。把 UID 写回配置并运行 `npm run deploy`，部署 Firestore Rules 与 Hosting。缩略图同步无需创建 Storage 存储桶。不要把本机配置加入 Git，详细顺序见 [Firebase 配置指南](docs/firebase-setup.md)。
 
 ## 技术栈
 
 - Chrome Extension Manifest V3
 - 纯 HTML / CSS / JavaScript（无框架依赖）
-- Firebase Web SDK（Google 登录与 Firestore 云同步基础）及 Firebase Storage REST API（私有图片同步）
+- Firebase Web SDK（Google 登录、Firestore 评论和缩略图同步）
 - esbuild（生成 `dist/extension` 可加载目录）
 - Node.js 原生测试运行器、Firebase Emulator 测试工具
 - Canvas 2D（河流图 / 网格图 / 关系图谱绘制）

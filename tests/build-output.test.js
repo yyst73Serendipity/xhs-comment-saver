@@ -105,14 +105,12 @@ test('已配置 Firebase 时只加入登录页的精确来源', async () => {
     assert.equal(manifest.host_permissions.some(value => value.includes('*.firebaseapp.com')), false);
     assert.equal(manifest.host_permissions.some(value => value.includes('*.web.app')), false);
     const rules = await readFile(`${outputDirectory}/firestore.rules`, 'utf8');
-    const storageRules = await readFile(`${outputDirectory}/storage.rules`, 'utf8');
     const deployConfig = JSON.parse(await readFile(`${outputDirectory}/firebase.json`, 'utf8'));
     assert.match(rules, /uid == 'owner_uid'/);
     assert.doesNotMatch(rules, /__OWNER_UID__/);
-    assert.match(storageRules, /uid == 'owner_uid'/);
-    assert.doesNotMatch(storageRules, /__OWNER_UID__/);
     assert.deepEqual(deployConfig.firestore, { rules: 'firestore.rules' });
-    assert.deepEqual(deployConfig.storage, { rules: 'storage.rules' });
+    assert.equal(Object.hasOwn(deployConfig, 'storage'), false);
+    assert.match(await readFile(`${outputDirectory}/extension/background/image-thumbnail.js`, 'utf8'), /createThumbnail/);
     assert.equal(deployConfig.hosting.public, 'hosting');
     const headers = deployConfig.hosting.headers[0].headers;
     assert.deepEqual(headers.find(item => item.key === 'Referrer-Policy'), {

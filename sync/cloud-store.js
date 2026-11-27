@@ -6,6 +6,8 @@ import {
   getDocs, limit, orderBy, query, runTransaction, serverTimestamp, startAt
 } from 'firebase/firestore/lite';
 import { COLLECTIONS, mergeOperation } from '../storage/model.js';
+import { requireCommentImage } from '../storage/account-state.js';
+import { SYNC_INPUT_LIMITS } from '../storage/sync-limits.js';
 
 const PAGE_SIZE = 200;
 const MAX_ID_BYTES = 512;
@@ -36,9 +38,23 @@ function requireCollection(value) {
   return value;
 }
 
-function cleanRecord(value) {
+/** 云端图片使用有界 JSON 字符串，读取时恢复原有的图片数组并隔离无效字段。 */
+function cleanRecord(value, kind) {
   if (!value) return undefined;
   const { updatedAt: _updatedAt, ...record } = value;
+  if (kind === 'comments' && typeof record.data?.images === 'string') {
+    let images = [];
+    try {
+      const parsed = JSON.parse(record.data.images);
+      if (Array.isArray(parsed) && parsed.length <= SYNC_INPUT_LIMITS.imagesPerComment) {
+        parsed.forEach(requireCommentImage);
+        images = parsed;
+      }
+    } catch {
+      console.warn('[评论收藏] 忽略无效的云端图片字段');
+    }
+    record.data = { ...record.data, images };
+  }
   return record;
 }
 
@@ -80,7 +96,7 @@ export class CloudStore {
       // Firestore 要求事务中的读取全部发生在首次写入之前。
       const receiptSnapshot = await transaction.get(receiptRef);
       const targetSnapshot = await transaction.get(targetRef);
-      const current = targetSnapshot.exists() ? cleanRecord(targetSnapshot.data()) : undefined;
+      const current = targetSnapshot.exists() ? cleanRecord(targetSnapshot.data(), kind) : undefined;
       if (receiptSnapshot.exists()) {
         const receipt = receiptSnapshot.data();
         if (receipt.collection !== kind || receipt.recordId !== recordId) {
@@ -95,7 +111,10 @@ export class CloudStore {
       if (current && merged.revision === current.revision) {
         merged = { ...merged, revision: current.revision + 1 };
       }
-      transaction.set(targetRef, { ...merged, updatedAt: this.api.serverTimestamp() });
+      const data = kind === 'comments' && Array.isArray(merged.data.images)
+        && merged.data.images.some(image => image && typeof image === 'object')
+        ? { ...merged.data, images: JSON.stringify(merged.data.images) } : merged.data;
+      transaction.set(targetRef, { ...merged, data, updatedAt: this.api.serverTimestamp() });
       transaction.set(receiptRef, {
         collection: kind,
         recordId,
@@ -131,7 +150,7 @@ export class CloudStore {
       .map(item => {
         const value = item.data();
         timestampParts(value.updatedAt);
-        return { id: item.id, record: cleanRecord(value) };
+        return { id: item.id, record: cleanRecord(value, collectionName) };
       });
     const last = records.at(-1);
     const lastSource = last ? snapshot.docs.find(item => item.id === last.id)?.data().updatedAt : null;

@@ -789,6 +789,26 @@ test('重复迁移追加冲突后超预算会隔离该项并保留已有及后�
   assert.equal(model.visibleRecords(state.guest).comments['comment-later-valid'].data.text, '后续有效评论');
 });
 
+test('另一个设备重传原图索引时保留同哈希的云端缩略图', () => {
+  const image = { hash: 'a'.repeat(64), contentType: 'image/webp', size: 3 };
+  const current = { data: { images: [{ ...image, thumbnail: 'YWJj' }] }, revision: 1, conflicts: [] };
+  const merged = model.mergeOperation(current, { collection: 'comments', patch: { images: [image] } });
+  assert.equal(merged.data.images[0].thumbnail, 'YWJj');
+});
+
+test('评论达到记录预算时保留正文和本机原图索引', () => {
+  const thumb = 'YWJj'.repeat(4096);
+  const images = Array.from({ length: 10 }, (_, index) => ({
+    hash: String(index).repeat(64), contentType: 'image/webp', size: 3, thumbnail: thumb
+  }));
+  const text = '中'.repeat(100000);
+  const current = record({ text, note: text });
+  const merged = model.mergeOperation(current, { collection: 'comments', patch: { images } });
+  assert.equal(merged.data.text, text);
+  assert.equal(merged.data.images[0].hash, images[0].hash);
+  assert.equal(merged.data.images.some(item => item.thumbnail), false);
+});
+
 test('空工作区包含持久化媒体清理队列', () => {
   const workspace = model.emptyWorkspace();
   assert.deepEqual(workspace.pendingMediaDeletes, []);

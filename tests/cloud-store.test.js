@@ -54,6 +54,27 @@ test('提交先完成全部读取，再写业务记录和回执', async () => {
   assert.equal(events.slice(2).every(value => value.startsWith('write:')), true);
 });
 
+test('云端图片字段打包后仍能在其他设备恢复缩略图', async () => {
+  const images = [{ hash: 'a'.repeat(64), contentType: 'image/webp', size: 3, thumbnail: 'YWJj' }];
+  const { api, events } = fakeApi();
+  await new CloudStore({}, api).commit('owner', {
+    id: 'op-media', collection: 'comments', recordId: 'c1', patch: { images }
+  });
+  const prefix = 'write:users/owner/comments/c1:';
+  const written = JSON.parse(events.find(value => value.startsWith(prefix)).slice(prefix.length));
+  assert.equal(written.data.images, JSON.stringify(images));
+  written.updatedAt = { seconds: 10, nanoseconds: 0 };
+  const remote = new CloudStore({}, fakeApi({ rows: [{ id: 'c1', data: written }] }).api);
+  assert.deepEqual((await remote.pull('owner', 'comments')).records[0].record.data.images, images);
+});
+
+test('无效的云端图片字段不影响正文读取', async () => {
+  const remote = new CloudStore({}, fakeApi({ rows: [{
+    id: 'c1', data: { data: { text: '保留正文', images: '[' }, updatedAt: { seconds: 10, nanoseconds: 0 } }
+  }] }).api);
+  assert.deepEqual((await remote.pull('owner', 'comments')).records[0].record.data, { text: '保留正文', images: [] });
+});
+
 test('已有回执时不重复写入并返回当前记录', async () => {
   const current = { data: { text: '云端' }, revision: 2, deleted: false, conflicts: [] };
   const { api, events } = fakeApi({ receipt: { collection: 'comments', recordId: 'c1' }, target: current });
@@ -120,7 +141,7 @@ test('拉取按服务器时间和文档 ID 分页，返回不超过 200 条', as
 
 test('部署命令使用经过校验的参数数组', () => {
   assert.deepEqual(firebaseCliArguments('xhs-owner-123'), [
-    'deploy', '--project', 'xhs-owner-123', '--only', 'firestore:rules,storage,hosting'
+    'deploy', '--project', 'xhs-owner-123', '--only', 'firestore:rules,hosting'
   ]);
   assert.throws(() => firebaseCliArguments('project; rm -rf data'), /projectId/);
   assert.deepEqual(firebaseHostingArguments('xhs-owner-123'), [
@@ -128,11 +149,10 @@ test('部署命令使用经过校验的参数数组', () => {
   ]);
 });
 
-test('部署前同时校验 Firestore 和 Storage 所有者规则', async () => {
+test('部署前校验 Firestore 所有者规则且无需 Storage', async () => {
   const source = await readFile('scripts/deploy.js', 'utf8');
   assert.match(source, /dist\/firestore\.rules/);
-  assert.match(source, /dist\/storage\.rules/);
-  assert.match(source, /isStorageConfigured/);
+  assert.doesNotMatch(source, /dist\/storage\.rules|isStorageConfigured/);
 });
 
 test('部署构建强制使用刚校验的配置并清除外部输出目录', () => {

@@ -365,7 +365,7 @@ test('媒体删除队列按评论和哈希去重', () => {
   assert.deepEqual(workspace.pendingMediaDeletes, [{ commentId: 'comment-1', descriptor }]);
 });
 
-test('新评论先上传全部图片再提交 Firestore', async () => {
+test('待上传评论从本机原图生成缩略图并提交 Firestore', async () => {
   const state = accountState();
   state.accounts.owner.workspace = enqueueOperation(
     state.accounts.owner.workspace, 'comments', 'comment-media', {
@@ -378,18 +378,18 @@ test('新评论先上传全部图片再提交 Firestore', async () => {
     cloud: {
       pull: async () => ({ records: [], cursor: null }),
       commit: async (_uid, operation) => {
-        events.push(`commit:${operation.id}`);
+        events.push(operation.patch.images[0].thumbnail);
         return { data: operation.patch, revision: 1, deleted: false, conflicts: [] };
       }
     },
     mediaStore: { get: async () => ({ blob: new Blob(['abc']) }) },
-    storage: { ensureUploaded: async () => events.push('upload') }
+    makeThumbnail: async () => 'YWJj'
   });
   await engine.sync();
-  assert.deepEqual(events, ['upload', 'commit:op-media']);
+  assert.deepEqual(events, ['YWJj']);
 });
 
-test('图片上传失败保留评论操作并进入现有退避', async () => {
+test('缩略图生成失败仍同步评论', async () => {
   const state = accountState();
   state.accounts.owner.workspace = enqueueOperation(
     state.accounts.owner.workspace, 'comments', 'comment-media', {
@@ -399,16 +399,18 @@ test('图片上传失败保留评论操作并进入现有退避', async () => {
   const store = new MemoryStore(state);
   const engine = new SyncEngine({
     store, alarms: fakeAlarms(), logger: { error() {} },
-    cloud: { pull: async () => ({ records: [], cursor: null }), commit: async () => assert.fail() },
+    cloud: {
+      pull: async () => ({ records: [], cursor: null }),
+      commit: async (_uid, operation) => ({ data: operation.patch, revision: 1, deleted: false, conflicts: [] })
+    },
     mediaStore: { get: async () => ({ blob: new Blob(['ab']) }) },
-    storage: { ensureUploaded: async () => { throw new Error('upload failed'); } }
+    makeThumbnail: async () => { throw new Error('decode failed'); }
   });
-  await assert.rejects(engine.sync(), /同步失败/);
-  assert.equal(store.state.accounts.owner.workspace.pending.length, 1);
-  assert.equal(store.state.accounts.owner.workspace.syncStatus, 'error');
+  await engine.sync();
+  assert.equal(store.state.accounts.owner.workspace.pending.length, 0);
 });
 
-test('评论墓碑提交后删除 Storage 对象和无引用本地文件', async () => {
+test('评论墓碑提交后删除无引用本地文件', async () => {
   const state = accountState();
   const descriptor = { hash: 'c'.repeat(64), contentType: 'image/webp', size: 3 };
   state.accounts.owner.workspace.remote.comments.deleted = {
@@ -428,11 +430,10 @@ test('评论墓碑提交后删除 Storage 对象和无引用本地文件', async
         return { data: { images: [descriptor] }, revision: 2, deleted: true, conflicts: [] };
       }
     },
-    mediaStore: { remove: async () => events.push('local-delete') },
-    storage: { remove: async () => events.push('cloud-delete') }
+    mediaStore: { remove: async () => events.push('local-delete') }
   });
   await engine.sync();
-  assert.deepEqual(events, ['tombstone', 'cloud-delete', 'local-delete']);
+  assert.deepEqual(events, ['tombstone', 'local-delete']);
   assert.deepEqual(store.state.accounts.owner.workspace.pendingMediaDeletes, []);
 });
 
@@ -444,8 +445,7 @@ test('图片删除失败保留清理任务等待下一轮', async () => {
   const engine = new SyncEngine({
     store, alarms: fakeAlarms(), logger: { error() {} },
     cloud: { pull: async () => ({ records: [], cursor: null }) },
-    mediaStore: { remove: async () => assert.fail() },
-    storage: { remove: async () => { throw new Error('delete failed'); } }
+    mediaStore: { remove: async () => { throw new Error('delete failed'); } }
   });
   await assert.rejects(engine.sync(), /同步失败/);
   assert.equal(store.state.accounts.owner.workspace.pendingMediaDeletes.length, 1);

@@ -121,7 +121,8 @@ service cloud.firestore {
         && optionalString(data, 'key', 16384)
         && optionalString(data, 'legacyId', 16384)
         && optionalString(data, 'legacyKey', 16384)
-        && (!('images' in data) || validImages(data.images))
+        && (!('images' in data) || (data.images is string
+          ? data.images.size() <= 350000 : validImages(data.images)))
         && (!('imageFailureCount' in data)
           || (data.imageFailureCount is int && data.imageFailureCount >= 0))
         && (!('audio' in data)

@@ -1,7 +1,7 @@
 /**
  * 评论、分类和总结的版本化同步模型，负责迁移、冲突合并与旧界面投影。
  */
-import { requireRecordBudget } from './sync-limits.js';
+import { requireRecordBudget, SYNC_INPUT_LIMITS, utf8Bytes } from './sync-limits.js';
 
 export const COLLECTIONS = ['comments', 'categories', 'summaries', 'settings'];
 export const MAX_CONFLICT_TEXT_LENGTH = 100_000;
@@ -368,6 +368,29 @@ export function visibleRecords(workspace) {
   return records;
 }
 
+/** 超出文档预算时先丢弃缩略图，保留正文和本机原图索引。墓碑只保留清理所需的索引。 */
+function fitCommentThumbnails(record, collection) {
+  if (collection !== 'comments' || !Array.isArray(record.data.images)) return;
+  const images = record.data.images;
+  if (!images.some(image => image?.thumbnail)) return;
+  if (!record.deleted && utf8Bytes(JSON.stringify(record)) <= SYNC_INPUT_LIMITS.recordBytes) return;
+  record.data.images = images.map(image => {
+    if (!image?.thumbnail) return image;
+    const { thumbnail, ...descriptor } = image;
+    return descriptor;
+  });
+}
+
+/** 同一评论在多台设备离线收藏时，已有缩略图可随哈希保留。 */
+function keepExistingThumbnails(images, previous) {
+  if (!Array.isArray(images) || !Array.isArray(previous)) return images;
+  return images.map(image => {
+    if (!image?.hash || image.thumbnail) return image;
+    const existing = previous.find(item => item?.hash === image.hash && item.thumbnail);
+    return existing ? { ...image, thumbnail: existing.thumbnail } : image;
+  });
+}
+
 function applyVisibleOperation(previous, operation) {
   validatePatchFields(operation.collection, operation.patch);
   if (previous.deleted && !operation.restore && !operation.deleted) return previous;
@@ -375,13 +398,17 @@ function applyVisibleOperation(previous, operation) {
     ? previous.conflicts.filter(conflict => !operation.resolveIds.includes(conflict.id))
     : previous.conflicts;
   const data = safeData(previous.data);
-  for (const [field, value] of Object.entries(operation.patch || {})) setOwn(data, field, clone(value));
+  for (const [field, value] of Object.entries(operation.patch || {})) {
+    const next = field === 'images' ? keepExistingThumbnails(value, previous.data.images) : value;
+    setOwn(data, field, clone(next));
+  }
   const result = {
     ...previous,
     data,
     deleted: operation.deleted === true ? true : operation.restore ? false : previous.deleted,
     conflicts: normalizeConflicts([...unresolved, ...(operation.conflicts || [])], data)
   };
+  fitCommentThumbnails(result, operation.collection);
   requireRecordBudget(result, COLLECTION_LABELS.get(operation.collection));
   return result;
 }
@@ -542,9 +569,11 @@ export function mergeOperation(record, operation) {
       }
       continue;
     }
-    setOwn(result.data, field, clone(localValue));
+    const next = field === 'images' ? keepExistingThumbnails(localValue, remoteValue) : localValue;
+    setOwn(result.data, field, clone(next));
   }
   result.conflicts = normalizeConflicts([...result.conflicts, ...(operation.conflicts || [])], result.data);
+  fitCommentThumbnails(result, operation.collection);
   requireRecordBudget(result, COLLECTION_LABELS.get(operation.collection));
   return result;
 }

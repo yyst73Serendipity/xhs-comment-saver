@@ -14,18 +14,13 @@ import {
   createAuthDispatcher,
   createAuthReadyDispatcher
 } from '../auth/auth-service.js';
-import { friendlyAuthError, isOwnerConfigured, isStorageConfigured } from '../auth/auth-guard.js';
+import { friendlyAuthError, isOwnerConfigured } from '../auth/auth-guard.js';
 import { firebaseClient } from '../auth/firebase-client.js';
 import { config } from '../config/firebase-config.js';
 import { CloudStore } from '../sync/cloud-store.js';
-import { createStorageClient } from '../sync/storage-client.js';
 import { createImagePersistence } from './image-persistence.js';
 import { mediaStore } from './media-store.js';
-import {
-  MEDIA_ACTIONS,
-  createMediaDispatcher,
-  prepareMediaMessage
-} from './media-dispatch.js';
+import { prepareMediaMessage } from './media-dispatch.js';
 import {
   SYNC_ACTIONS,
   SYNC_ALARM,
@@ -40,21 +35,16 @@ const authentication = authService();
 const dispatchAuthBase = createAuthDispatcher({ service: authentication, store });
 const firebase = firebaseClient();
 const imagePersistence = createImagePersistence({ mediaStore });
-const storage = firebase && isStorageConfigured(config)
-  ? createStorageClient({ bucket: config.storageBucket, tokenProvider: firebase.getIdToken })
-  : null;
 const syncEngine = firebase && isOwnerConfigured(config)
   ? new SyncEngine({
       store,
       cloud: new CloudStore(firebase.db),
       mediaStore,
-      storage,
       alarms: chrome.alarms,
       onDataChanged: notifyDataChanged
     })
   : null;
 const dispatchSync = createSyncDispatcher({ store, engine: syncEngine });
-const dispatchMedia = createMediaDispatcher({ store, mediaStore, storage });
 
 function startSync(reason, options) {
   if (!syncEngine) return;
@@ -92,7 +82,6 @@ const dispatchReady = createAuthReadyDispatcher({
 
 async function dispatchMessage(message) {
   await authBinding.ready;
-  if (MEDIA_ACTIONS.has(message?.action)) return dispatchMedia(message);
   return SYNC_ACTIONS.has(message?.action) ? dispatchSync(message) : dispatchReady(message);
 }
 

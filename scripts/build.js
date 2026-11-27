@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { build } from 'esbuild';
-import { isConfigured, isOwnerConfigured, isStorageConfigured } from '../auth/auth-guard.js';
+import { isConfigured, isOwnerConfigured } from '../auth/auth-guard.js';
 
 const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
 const firebaseConfigPath = process.env.XHS_FIREBASE_CONFIG_PATH || 'config/firebase.local.json';
@@ -88,6 +88,7 @@ await mkdir(hostingOutput, { recursive: true });
 // 管理页只复制公开运行文件，避免本机 API 配置或今后新增的密钥文件进入产物。
 const publicFiles = [
   'background/media-store.js',
+  'background/image-thumbnail.js',
   'content/content.css',
   'content/content.js',
   'manager/api-config-core.js',
@@ -182,18 +183,8 @@ const builtRules = isOwnerConfigured(firebaseConfig)
   ? rules.replaceAll('__OWNER_UID__', firebaseConfig.ownerUid)
   : denyAllRules;
 await writeFile(`${outputRoot}/firestore.rules`, builtRules);
-const denyAllStorageRules = "rules_version = '2';\nservice firebase.storage {\n  match /b/{bucket}/o {\n    match /{allPaths=**} { allow read, write: if false; }\n  }\n}\n";
-const sourceStorageRules = await readFile('storage.rules', 'utf8').catch(error => {
-  if (error.code !== 'ENOENT') throw error;
-  return denyAllStorageRules;
-});
-const builtStorageRules = isStorageConfigured(firebaseConfig)
-  ? sourceStorageRules.replaceAll('__OWNER_UID__', firebaseConfig.ownerUid)
-  : denyAllStorageRules;
-await writeFile(`${outputRoot}/storage.rules`, builtStorageRules);
 await writeFile(`${outputRoot}/firebase.json`, `${JSON.stringify({
   firestore: { rules: 'firestore.rules' },
-  storage: { rules: 'storage.rules' },
   hosting: {
     public: 'hosting',
     ignore: ['firebase.json', '**/.*', '**/node_modules/**'],
@@ -215,5 +206,5 @@ console.log([
   `扩展 ID：${extensionId}`,
   `云配置：${isConfigured(firebaseConfig) ? '已配置' : '未配置，使用本地模式'}`,
   `所有者：${isOwnerConfigured(firebaseConfig) ? '已限制' : '尚未配置，云端规则默认拒绝所有访问'}`,
-  `图片存储：${isStorageConfigured(firebaseConfig) ? '已配置' : '未配置，Storage 规则默认拒绝所有访问'}`
+  '图片存储：原图留在本机，缩略图通过 Firestore 同步'
 ].join('\n'));

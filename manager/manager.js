@@ -22,7 +22,19 @@ const summaryDrafts = globalThis.XHS_SUMMARY_STORE.createDraftStore(); // 保存
 let cloudController = null;      // 云同步面板控制器
 const mediaObjectUrls = new Set();
 const mediaStorePromise = import('../background/media-store.js').then(module => module.mediaStore);
+const imageThumbnailPromise = import('../background/image-thumbnail.js');
 let mediaRenderGeneration = 0;
+const previewJobs = new WeakMap();
+let previewQueue = Promise.resolve();
+const previewObserver = new IntersectionObserver(entries => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting) continue;
+    previewObserver.unobserve(target);
+    const job = previewJobs.get(target);
+    if (job) previewQueue = previewQueue.then(job);
+    previewJobs.delete(target);
+  }
+});
 
 /* ========== 拓扑图相关状态 ========== */
 let currentGraphView = 'graph';   // 'river' | 'grid' | 'dashboard' | 'graph'
@@ -185,29 +197,47 @@ async function sendAction(action, payload = {}) {
 
 /** 释放上一轮卡片渲染创建的图片对象地址。 */
 function releaseMediaObjectUrls() {
+  previewObserver.disconnect();
   for (const url of mediaObjectUrls) URL.revokeObjectURL(url);
   mediaObjectUrls.clear();
 }
 
-/** 把媒体描述解析为可供页面和分享卡片使用的本机对象地址。 */
-async function resolvePersistentImageUrl(commentId, descriptor) {
-  const store = await mediaStorePromise;
-  let cached = await store.get(descriptor.hash);
-  if (!cached) {
-    await sendAction('cacheCommentImage', { id: commentId, hash: descriptor.hash });
-    cached = await store.get(descriptor.hash);
+/** 只解码可见卡片，切换分类或搜索后跳过旧任务。 */
+function scheduleImagePreview(descriptor, image, onFailure) {
+  const generation = mediaRenderGeneration;
+  previewJobs.set(image, () => {
+    if (generation !== mediaRenderGeneration) return;
+    return loadPersistentImage(descriptor, image, onFailure);
+  });
+  previewObserver.observe(image);
+}
+
+/** 从云端描述或本机原图生成展示缩略图，原图仅供导出。 */
+async function resolvePersistentImageUrl(descriptor) {
+  const { thumbnailBlob, createThumbnail } = await imageThumbnailPromise;
+  let preview = thumbnailBlob(descriptor.thumbnail);
+  if (!preview) {
+    const store = await mediaStorePromise;
+    const local = await store.get(descriptor.hash);
+    if (local?.blob) preview = thumbnailBlob(await createThumbnail(local.blob));
   }
-  if (!cached?.blob) throw new Error('图片缓存不存在');
-  const objectUrl = URL.createObjectURL(cached.blob);
+  if (!preview) return null;
+  const objectUrl = URL.createObjectURL(preview);
   mediaObjectUrls.add(objectUrl);
   return objectUrl;
 }
 
-/** 从本机媒体仓库读取图片；缓存缺失时请后台从私有云端下载。 */
-async function loadPersistentImage(commentId, descriptor, image, onFailure) {
+/** 卡片只显示缩略图；其他设备没有缩略图时省略该图片。 */
+async function loadPersistentImage(descriptor, image, onFailure) {
   const generation = mediaRenderGeneration;
   try {
-    const objectUrl = await resolvePersistentImageUrl(commentId, descriptor);
+    const objectUrl = await resolvePersistentImageUrl(descriptor);
+    if (!objectUrl) {
+      const row = image.parentElement;
+      image.remove();
+      if (row && row.children.length === 0) row.remove();
+      return;
+    }
     if (generation !== mediaRenderGeneration) {
       mediaObjectUrls.delete(objectUrl);
       URL.revokeObjectURL(objectUrl);
@@ -221,6 +251,72 @@ async function loadPersistentImage(commentId, descriptor, image, onFailure) {
     if (row && row.children.length === 0) row.remove();
     onFailure();
   }
+}
+
+/** 在有本机原图时显示导出入口，按内容哈希命名并保留目录中的已有文件。 */
+function addOriginalExport(container, images) {
+  const originals = (images || []).filter(image => image && typeof image === 'object');
+  if (!originals.length) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'comment-card-action-btn';
+  button.textContent = '导出原图';
+  button.hidden = true;
+  container.appendChild(button);
+  void mediaStorePromise.then(async store => {
+    for (const { hash } of originals) {
+      if (await store.has(hash)) {
+        button.hidden = false;
+        break;
+      }
+    }
+  }).catch(() => {});
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const directory = await window.showDirectoryPicker({ mode: 'readwrite' });
+      const store = await mediaStorePromise;
+      const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+        'image/gif': 'gif', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp' };
+      let count = 0;
+      let skipped = 0;
+      for (const { hash } of originals) {
+        const entry = await store.get(hash);
+        if (!entry?.blob) continue;
+        const extension = Object.hasOwn(extensions, entry.contentType) ? extensions[entry.contentType] : 'img';
+        let file;
+        for (let suffix = 0; ; suffix += 1) {
+          const name = `xhs-${hash}${suffix ? `-${suffix}` : ''}.${extension}`;
+          try {
+            const existing = await directory.getFileHandle(name);
+            if ((await existing.getFile()).size === entry.blob.size) {
+              skipped += 1;
+              break;
+            }
+          } catch (error) {
+            if (error.name !== 'NotFoundError') throw error;
+            file = await directory.getFileHandle(name, { create: true });
+            break;
+          }
+        }
+        if (!file) continue;
+        const output = await file.createWritable();
+        try {
+          await output.write(entry.blob);
+          await output.close();
+        } catch (error) {
+          await output.abort().catch(() => {});
+          throw error;
+        }
+        count += 1;
+      }
+      showToast(skipped ? `已导出 ${count} 张原图，跳过 ${skipped} 个已有文件` : `已导出 ${count} 张原图`);
+    } catch (error) {
+      if (error.name !== 'AbortError') showToast('原图导出未完成，请检查文件夹权限', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 function createMediaWarning(count, temporary = false) {
@@ -736,7 +832,7 @@ function createCommentCard(comment) {
         // 旧小红书图片地址仍按原方式加载，兼容已有收藏。
         thumb.referrerPolicy = 'no-referrer';
       } else {
-        void loadPersistentImage(comment.id, media, thumb, showTemporaryMediaWarning);
+        scheduleImagePreview(media, thumb, showTemporaryMediaWarning);
       }
       thumb.addEventListener('click', () => {
         if (thumb.src) window.open(thumb.src, '_blank');
@@ -844,6 +940,7 @@ function createCommentCard(comment) {
   deleteBtn.className = 'comment-card-delete';
   deleteBtn.textContent = '删除';
   deleteBtn.addEventListener('click', () => deleteCommentHandler(comment.id));
+  addOriginalExport(metaRight, comment.images);
   metaRight.appendChild(deleteBtn);
 
   meta.appendChild(metaRight);
@@ -998,7 +1095,7 @@ function createCommentGroupCard(group) {
           thumb.src = media;
           thumb.referrerPolicy = 'no-referrer';
         } else {
-          void loadPersistentImage(comment.id, media, thumb, showTemporaryMediaWarning);
+          scheduleImagePreview(media, thumb, showTemporaryMediaWarning);
         }
         thumb.addEventListener('click', () => {
           if (thumb.src) window.open(thumb.src, '_blank');
@@ -1055,6 +1152,7 @@ function createCommentGroupCard(group) {
     deleteBtn.className = 'comment-card-delete';
     deleteBtn.textContent = '删除';
     deleteBtn.addEventListener('click', () => deleteCommentHandler(comment.id));
+    addOriginalExport(ctxActions, comment.images);
     ctxActions.appendChild(deleteBtn);
 
     ctxCard.appendChild(ctxActions);
@@ -1360,10 +1458,11 @@ async function generateShareCard(comment, templateId = 'default') {
     return Promise.all(imgs.map(async media => {
       let source;
       try {
-        source = typeof media === 'string' ? media : await resolvePersistentImageUrl(c.id, media);
+        source = typeof media === 'string' ? media : await resolvePersistentImageUrl(media);
       } catch {
         return null;
       }
+      if (!source) return null;
       return new Promise(resolve => {
         const img = new Image();
         img.crossOrigin = 'anonymous';

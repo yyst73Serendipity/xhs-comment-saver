@@ -54,15 +54,9 @@ cp config/firebase.example.json config/firebase.local.json
 
 不要在控制台临时放宽规则。最终规则只允许配置中的 `ownerUid` 访问其个人路径。
 
-## 5. 启用 Storage
+## 5. 图片同步方式
 
-在继续部署前，先进入“构建 → Storage”并启用 Storage：
-
-1. 点击“开始使用”，选择生产模式。
-2. 确认区域符合项目要求；区域创建后不应随意变更。
-3. 把控制台 Web 配置中的 `storageBucket` 原样写入 `config/firebase.local.json`。
-
-评论图片的扩展内访问只允许规则中绑定的 `ownerUid`。Firebase Storage 客户端上传会由服务端自动生成下载令牌；扩展不会读取、保存或展示该令牌，也不会生成带令牌的公开链接。不要在控制台复制或分享对象下载链接。
+评论图片的原图留在收藏时使用的 Chrome，管理页可将原图导出到指定文件夹。缩略图随评论写入仅所有者可访问的 Firestore，可使用 Spark，无需创建 Storage 存储桶或填写 `storageBucket`。
 
 ## 6. 登录 Firebase CLI
 
@@ -90,7 +84,7 @@ cat dist/extension-id.txt
 npm run deploy:hosting
 ```
 
-`deploy:hosting` 只部署 `dist/hosting` 登录桥，不会部署 Firestore Rules 或 Storage Rules。Firebase Hosting 默认提供 `https://项目ID.web.app` 和 `https://项目ID.firebaseapp.com` 两个 HTTPS 地址；本项目统一使用前者作为 `authPageUrl`。官方参考：[Firebase Hosting 快速开始](https://firebase.google.com/docs/hosting/quickstart)。
+`deploy:hosting` 只部署 `dist/hosting` 登录桥，不会部署 Firestore Rules。Firebase Hosting 默认提供 `https://项目ID.web.app` 和 `https://项目ID.firebaseapp.com` 两个 HTTPS 地址；本项目统一使用前者作为 `authPageUrl`。官方参考：[Firebase Hosting 快速开始](https://firebase.google.com/docs/hosting/quickstart)。
 
 ## 8. 加载扩展并取得真实 UID
 
@@ -111,7 +105,7 @@ npm run deploy:hosting
 npm run deploy
 ```
 
-该命令会重新构建，并同时部署 Hosting、绑定真实 UID 的 Firestore Rules 和 Storage Rules。脚本会拒绝空 UID、无效 `storageBucket`、无效项目 ID、仍含占位符或与配置不一致的规则。
+该命令会重新构建，并部署 Hosting 和绑定真实 UID 的 Firestore Rules。脚本会拒绝空 UID、无效项目 ID、仍含占位符或与配置不一致的规则。
 
 返回 `chrome://extensions`，点击该扩展的“重新加载”，再重新打开管理页。现在应显示“立即同步”“迁移本机数据”“清除本机缓存”和“退出登录”。
 
@@ -121,7 +115,7 @@ npm run deploy
 2. 先点击“下载备份”，确认 JSON 文件已经落盘；只有完成备份后“确认迁移”才可用。
 3. 点击“确认迁移”，等待顶部状态变为“已同步”。
 4. 在另一台电脑或另一个 Chrome 配置文件中加载同一个 `dist/extension`，登录同一 Google 账号并点击“立即同步”。
-5. 检查评论、分类、私人笔记、AI 总结和新收藏的评论图片是否完整出现；另一设备首次显示图片时会从私有 Storage 下载并写入本机缓存。
+5. 检查评论、分类、私人笔记、AI 总结和新收藏的评论缩略图是否出现。原图仅能在本机保存了原图的设备导出。
 6. 导入 JSON 后也会走统一后台写入并同步；“清除本机缓存”只删除当前账号下载到这台电脑的工作副本，随后会从 Firestore 重新拉取，不会删除云端数据。
 
 如果另一 Google 账号尝试登录，扩展应拒绝所有者不匹配；Firestore Rules 也会拒绝该账号读取或写入数据。

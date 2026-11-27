@@ -14,6 +14,7 @@ import {
 } from '../storage/model.js';
 import { PAGE_SIZE } from './cloud-store.js';
 import { applyPage } from './snapshot.js';
+import { createThumbnail, isThumbnail } from '../background/image-thumbnail.js';
 
 export const SYNC_ALARM = 'cloud-sync-next';
 export const SYNC_ACTIONS = new Set([
@@ -119,14 +120,14 @@ export function confirmMigration(state) {
 
 /** 以有限批次同步当前账号，并在失败后安排可恢复重试。 */
 export class SyncEngine {
-  constructor({ store, cloud, alarms, mediaStore, storage, logger = console, now = Date.now,
+  constructor({ store, cloud, alarms, mediaStore, makeThumbnail = createThumbnail, logger = console, now = Date.now,
     onDataChanged = async () => {} }) {
     if (!store || !cloud || !alarms) throw new Error('同步服务尚未初始化');
     this.store = store;
     this.cloud = cloud;
     this.alarms = alarms;
     this.mediaStore = mediaStore;
-    this.storage = storage;
+    this.makeThumbnail = makeThumbnail;
     this.logger = logger;
     this.now = now;
     this.onDataChanged = onDataChanged;
@@ -196,8 +197,10 @@ export class SyncEngine {
       for (const operation of operations) {
         const current = await this.store.read();
         if (current.activeAccountUid !== capturedUid) return { aborted: true, pending: 0 };
-        await this.uploadOperationMedia(capturedUid, operation);
-        const record = await this.cloud.commit(capturedUid, operation);
+        const prepared = await this.prepareThumbnails(operation);
+        const latest = await this.store.read();
+        if (latest.activeAccountUid !== capturedUid) return { aborted: true, pending: 0 };
+        const record = await this.cloud.commit(capturedUid, prepared);
         const applied = await this.store.update(state => (
           applyAcknowledgement(state, capturedUid, operation.id, record)
         ));
@@ -234,32 +237,35 @@ export class SyncEngine {
     }
   }
 
-  /** 评论写入 Firestore 前，先确保所有新媒体对象已经上传。 */
-  async uploadOperationMedia(capturedUid, operation) {
-    if (operation.collection !== 'comments' || operation.deleted) return;
-    const images = descriptors(operation.patch.images);
-    if (!images.length) return;
-    if (!this.storage) throw new Error('Firebase Storage 尚未配置');
-    if (!this.mediaStore) throw new Error('图片本地仓库尚未初始化');
-    for (const descriptor of images) {
-      const cached = await this.mediaStore.get(descriptor.hash);
-      if (!cached?.blob) throw new Error('待上传图片本机文件不存在');
-      await this.storage.ensureUploaded(capturedUid, operation.recordId, descriptor, cached.blob);
+  /** 从本机原图补齐缩略图，图片处理失败时仍提交正文和图片索引。 */
+  async prepareThumbnails(operation) {
+    if (operation.collection !== 'comments' || operation.deleted || !this.mediaStore
+      || !Array.isArray(operation.patch.images)) return operation;
+    const images = [];
+    for (const descriptor of operation.patch.images) {
+      let image = descriptor;
+      if (descriptor && typeof descriptor === 'object' && !isThumbnail(descriptor.thumbnail)) {
+        try {
+          const cached = await this.mediaStore.get(descriptor.hash);
+          const thumbnail = cached?.blob ? await this.makeThumbnail(cached.blob) : null;
+          if (isThumbnail(thumbnail)) image = { ...descriptor, thumbnail };
+        } catch {
+          this.logger.warn?.('[评论收藏] 缩略图生成失败，继续同步评论');
+        }
+      }
+      images.push(image);
     }
+    return { ...operation, patch: { ...operation.patch, images } };
   }
 
-  /** 墓碑落盘后处理有限批次的云端媒体删除，并在无引用时清理本机文件。 */
+  /** 墓碑落盘后处理有限批次的无引用本机图片。 */
   async processMediaDeletes(capturedUid) {
     const initial = await this.store.read();
     if (initial.activeAccountUid !== capturedUid) return { aborted: true };
     const tasks = (activeAccount(initial, capturedUid).workspace.pendingMediaDeletes || [])
       .slice(0, MAX_MEDIA_DELETES_PER_RUN);
     if (!tasks.length) return { aborted: false };
-    if (!this.storage) throw new Error('Firebase Storage 尚未配置');
     for (const task of tasks) {
-      const current = await this.store.read();
-      if (current.activeAccountUid !== capturedUid) return { aborted: true };
-      await this.storage.remove(capturedUid, task.commentId, task.descriptor);
       const latest = await this.store.read();
       if (latest.activeAccountUid !== capturedUid) return { aborted: true };
       if (!stateReferencesHash(latest, task.descriptor.hash)) {

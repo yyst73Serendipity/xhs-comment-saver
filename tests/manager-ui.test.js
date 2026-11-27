@@ -76,16 +76,23 @@ test('图片保存失败提示位于查看原帖后且使用蓝色正常字重',
   assert.match(managerCss, /\.comment-card-media-warning\s*\{[\s\S]*font-weight:\s*400/);
 });
 
-test('新图片从 IndexedDB 读取且缓存未命中时请求后台下载', () => {
+test('卡片优先显示 Firestore 缩略图并兼容老的本机图片', () => {
   assert.match(managerScript, /import\('\.\.\/background\/media-store\.js'\)/);
-  assert.match(managerScript, /cacheCommentImage/);
+  assert.match(managerScript, /thumbnailBlob\(descriptor\.thumbnail\)/);
+  assert.doesNotMatch(managerScript, /cacheCommentImage/);
   assert.match(managerScript, /URL\.createObjectURL/);
   assert.match(managerScript, /URL\.revokeObjectURL/);
 });
 
+test('导出原图从本机读取并由用户选文件夹', () => {
+  assert.match(managerScript, /showDirectoryPicker\(\{ mode: 'readwrite' \}\)/);
+  assert.match(managerScript, /write\(entry\.blob\)/);
+  assert.match(managerScript, /导出原图/);
+});
+
 test('分享卡片同样把新媒体描述解析为本机图片地址', () => {
   assert.match(managerScript, /resolvePersistentImageUrl/);
-  assert.match(managerScript, /generateShareCard[\s\S]*resolvePersistentImageUrl\(c\.id, media\)/);
+  assert.match(managerScript, /generateShareCard[\s\S]*resolvePersistentImageUrl\(media\)/);
 });
 
 test('作者缺失时不渲染空胶囊', () => {

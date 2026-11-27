@@ -19,6 +19,7 @@ import {
   requireRecordBudget,
   requireUtf8Boundary
 } from './sync-limits.js';
+import { isThumbnail } from '../background/image-thumbnail.js';
 
 export { SYNC_INPUT_LIMITS } from './sync-limits.js';
 
@@ -85,7 +86,7 @@ export function requireCommentImage(value) {
     mediaUrl(value, '评论图片');
     return;
   }
-  validateSafeFields(value, new Set(['hash', 'contentType', 'size']), '评论图片');
+  validateSafeFields(value, new Set(['hash', 'contentType', 'size', 'thumbnail']), '评论图片');
   if (!/^[0-9a-f]{64}$/.test(value.hash)) throw new Error('评论图片哈希无效');
   if (typeof value.contentType !== 'string' || !/^image\/[a-z0-9.+-]+$/i.test(value.contentType)) {
     throw new Error('评论图片类型无效');
@@ -93,6 +94,7 @@ export function requireCommentImage(value) {
   if (!Number.isSafeInteger(value.size) || value.size <= 0 || value.size > IMAGE_FILE_LIMITS.bytesPerImage) {
     throw new Error('评论图片大小无效');
   }
+  if (Object.hasOwn(value, 'thumbnail') && !isThumbnail(value.thumbnail)) throw new Error('评论缩略图格式无效');
 }
 
 function validateSummary(value, label = '总结') {

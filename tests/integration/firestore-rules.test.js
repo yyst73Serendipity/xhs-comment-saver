@@ -5,6 +5,8 @@ import test, { after, before } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import * as firestoreApi from 'firebase/firestore';
+import { CloudStore } from '../../sync/cloud-store.js';
 
 let testEnv;
 
@@ -111,6 +113,42 @@ test('拒绝会毒化本地模型的冲突、媒体和设置结构', async () =>
   await assertFails(setDoc(ownerDoc('settings', 'bad-order'), {
     ...envelope, data: { categoryOrder: ['uncategorized', 1] }, conflicts: []
   }));
+});
+
+test('所有者可以写入十张有界缩略图', async () => {
+  const images = Array.from({ length: 10 }, (_, index) => ({
+    hash: String(index).repeat(64), contentType: 'image/webp', size: 20480, thumbnail: 'YWJj'.repeat(4096)
+  }));
+  const ref = ownerDoc('comments', 'ten-thumbnails');
+  const data = {
+    commentId: 'ten', text: '十张图片', author: '作者', postUrl: 'https://example.com/post', postTitle: '标题',
+    images: JSON.stringify(images), audio: { url: 'https://example.com/audio' }, groupId: 'group', groupIndex: 0,
+    categoryId: 'uncategorized', note: '笔记', savedAt: 123, key: 'key', legacyId: 'legacy',
+    legacyKey: 'legacy-key', imageFailureCount: 0
+  };
+  const conflicts = Array.from({ length: 5 }, (_, index) => ({ id: `conflict-${index}`, field: 'note', local: '旧笔记' }));
+  await assertSucceeds(setDoc(ref, { data, revision: 1, deleted: false, conflicts, updatedAt: serverTimestamp() }));
+  await assertSucceeds(setDoc(ref, { data, revision: 2, deleted: false, conflicts, updatedAt: serverTimestamp() }));
+});
+
+test('拒绝超限的云端图片字段', async () => {
+  await assertFails(setDoc(ownerDoc('comments', 'oversized-thumbnail'), {
+    data: { images: 'A'.repeat(350001) },
+    revision: 1, deleted: false, conflicts: [], updatedAt: serverTimestamp()
+  }));
+});
+
+test('同步客户端能通过真实 Firestore 事务写入并拉取缩略图', async () => {
+  const source = new CloudStore(testEnv.authenticatedContext('owner').firestore(), firestoreApi);
+  const target = new CloudStore(testEnv.authenticatedContext('owner').firestore(), firestoreApi);
+  const images = [{ hash: 'a'.repeat(64), contentType: 'image/webp', size: 200, thumbnail: 'YWJj' }];
+  await source.commit('owner', {
+    id: 'thumbnail-operation', collection: 'comments', recordId: 'thumbnail-roundtrip',
+    patch: { text: '可跨设备显示', images }
+  });
+  const page = await target.pull('owner', 'comments');
+  const record = page.records.find(item => item.id === 'thumbnail-roundtrip')?.record;
+  if (record?.data.images[0].thumbnail !== 'YWJj') throw new Error('另一客户端没有读到缩略图');
 });
 
 test('图片列表兼容旧 URL 和文件描述并限制为十张', async () => {
