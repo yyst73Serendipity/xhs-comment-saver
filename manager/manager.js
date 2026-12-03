@@ -49,35 +49,6 @@ let graphPanning = false;
 let graphLastX = 0, graphLastY = 0;
 let graphDirty = true;
 
-/* 分享卡片模板列表：默认（纯色复古底）+ 14张纸张纹理图片 */
-const SHARE_TEMPLATES = [
-  { id: 'default', name: '默认', type: 'default', src: null }
-];
-// 动态添加图片模板
-for (let i = 1; i <= 22; i++) {
-  const num = String(i).padStart(2, '0');
-  SHARE_TEMPLATES.push({
-    id: `tpl-${num}`,
-    name: `模板 ${i + 1}`,
-    type: 'image',
-    src: `assets/templates/template-${num}.jpg`
-  });
-}
-
-// 预加载的模板图片
-const preloadedTemplates = {};
-
-/** 预加载所有模板图片 */
-function preloadTemplateImages() {
-  SHARE_TEMPLATES.forEach(tpl => {
-    if (tpl.type === 'image') {
-      const img = new Image();
-      img.src = chrome.runtime.getURL(tpl.src);
-      preloadedTemplates[tpl.id] = img;
-    }
-  });
-}
-
 /* DOM 元素引用 */
 const categoryList = document.getElementById('category-list');
 const commentList = document.getElementById('comment-list');
@@ -346,8 +317,6 @@ async function reloadBusinessData() {
  * 初始化：从 storage 加载数据
  */
 async function init() {
-  // 预加载分享卡片的模板图片
-  preloadTemplateImages();
 
   try {
     await reloadBusinessData();
@@ -931,7 +900,7 @@ function createCommentCard(comment) {
   shareBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
     const canvas = await generateShareCard(comment);
-    showSharePreview(canvas, comment);
+    showSharePreview(canvas);
   });
   metaRight.appendChild(shareBtn);
 
@@ -1430,10 +1399,9 @@ function getFilteredCount() {
  * 生成复古风格分享卡片
  * 当评论属于一个组时，展示该组所有评论（作者+正文+图片+语音），最后附笔记
  * @param {Object} comment - 评论数据
- * @param {string} templateId - 模板 ID，默认 'default'
  * @returns {HTMLCanvasElement}
  */
-async function generateShareCard(comment, templateId = 'default') {
+async function generateShareCard(comment) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const w = 600;
@@ -1511,34 +1479,10 @@ async function generateShareCard(comment, templateId = 'default') {
   canvas.width = w;
   canvas.height = cardHeight;
 
-  // 背景
-  const template = SHARE_TEMPLATES.find(t => t.id === templateId);
-  if (template && template.type === 'image') {
-    const tplImg = preloadedTemplates[templateId];
-    if (tplImg && tplImg.complete && tplImg.naturalWidth > 0) {
-      const imgRatio = tplImg.naturalWidth / tplImg.naturalHeight;
-      const canvasRatio = w / cardHeight;
-      let sx, sy, sw, sh;
-      if (imgRatio > canvasRatio) {
-        sh = tplImg.naturalHeight;
-        sw = tplImg.naturalHeight * canvasRatio;
-        sx = (tplImg.naturalWidth - sw) / 2;
-        sy = 0;
-      } else {
-        sw = tplImg.naturalWidth;
-        sh = tplImg.naturalWidth / canvasRatio;
-        sx = 0;
-        sy = (tplImg.naturalHeight - sh) / 2;
-      }
-      ctx.drawImage(tplImg, sx, sy, sw, sh, 0, 0, w, cardHeight);
-    }
-    ctx.fillStyle = 'rgba(255, 252, 245, 0.55)';
-    ctx.fillRect(0, 0, w, cardHeight);
-  } else {
-    ctx.fillStyle = '#f5f0e6';
-    ctx.fillRect(0, 0, w, cardHeight);
-    addNoiseTexture(ctx, w, cardHeight);
-  }
+  // 默认背景由画布绘制。
+  ctx.fillStyle = '#f5f0e6';
+  ctx.fillRect(0, 0, w, cardHeight);
+  addNoiseTexture(ctx, w, cardHeight);
 
   // 外边框 + 内边框
   ctx.strokeStyle = '#8b7355';
@@ -1623,12 +1567,8 @@ async function generateShareCard(comment, templateId = 'default') {
 /**
  * 显示分享卡片预览弹窗
  * @param {HTMLCanvasElement} canvas - 当前卡片画布
- * @param {Object} comment - 评论数据（用于模板切换时重新生成）
  */
-function showSharePreview(canvas, comment) {
-  let currentTemplateId = 'default';
-  let currentCanvas = canvas;
-
+function showSharePreview(canvas) {
   // 移除已有弹窗
   const existing = document.querySelector('.share-preview-overlay');
   if (existing) existing.remove();
@@ -1645,81 +1585,9 @@ function showSharePreview(canvas, comment) {
   // 画布容器
   const canvasWrapper = document.createElement('div');
   canvasWrapper.className = 'share-preview-canvas-wrapper';
-  applyCanvasStyle(currentCanvas);
-  canvasWrapper.appendChild(currentCanvas);
+  applyCanvasStyle(canvas);
+  canvasWrapper.appendChild(canvas);
   dialog.appendChild(canvasWrapper);
-
-  // 模板选择面板（画布下方，宽度与画布一致）
-  const templatePanel = document.createElement('div');
-  templatePanel.className = 'template-selector-panel';
-
-  const panelLabel = document.createElement('div');
-  panelLabel.className = 'template-selector-label';
-  panelLabel.textContent = '模板';
-  templatePanel.appendChild(panelLabel);
-
-  const grid = document.createElement('div');
-  grid.className = 'template-selector-grid';
-
-  SHARE_TEMPLATES.forEach(tpl => {
-    const item = document.createElement('div');
-    item.className = 'template-thumb-item';
-    if (tpl.id === currentTemplateId) item.classList.add('active');
-
-    const thumbBox = document.createElement('div');
-    thumbBox.className = 'template-thumb-img';
-
-    if (tpl.type === 'default') {
-      const thumbCanvas = document.createElement('canvas');
-      thumbCanvas.width = 40;
-      thumbCanvas.height = 50;
-      const tctx = thumbCanvas.getContext('2d');
-      tctx.fillStyle = '#f5f0e6';
-      tctx.fillRect(0, 0, 40, 50);
-      const imgData = tctx.getImageData(0, 0, 40, 50);
-      for (let i = 0; i < imgData.data.length; i += 4) {
-        const n = (Math.random() - 0.5) * 8;
-        imgData.data[i] += n;
-        imgData.data[i + 1] += n;
-        imgData.data[i + 2] += n;
-      }
-      tctx.putImageData(imgData, 0, 0);
-      tctx.strokeStyle = '#8b7355';
-      tctx.lineWidth = 0.5;
-      tctx.strokeRect(2, 2, 36, 46);
-      thumbBox.appendChild(thumbCanvas);
-    } else {
-      const img = document.createElement('img');
-      img.src = chrome.runtime.getURL(tpl.src);
-      img.alt = tpl.name;
-      thumbBox.appendChild(img);
-    }
-    item.appendChild(thumbBox);
-
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'template-thumb-name';
-    nameSpan.textContent = tpl.name;
-    item.appendChild(nameSpan);
-
-    item.addEventListener('click', async () => {
-      if (currentTemplateId === tpl.id) return;
-
-      grid.querySelectorAll('.template-thumb-item').forEach(el => el.classList.remove('active'));
-      item.classList.add('active');
-      currentTemplateId = tpl.id;
-
-      const newCanvas = await generateShareCard(comment, tpl.id);
-      canvasWrapper.innerHTML = '';
-      applyCanvasStyle(newCanvas);
-      canvasWrapper.appendChild(newCanvas);
-      currentCanvas = newCanvas;
-    });
-
-    grid.appendChild(item);
-  });
-
-  templatePanel.appendChild(grid);
-  dialog.appendChild(templatePanel);
 
   // 操作按钮区
   const actions = document.createElement('div');
@@ -1728,7 +1596,7 @@ function showSharePreview(canvas, comment) {
   const downloadBtn = document.createElement('button');
   downloadBtn.textContent = '下载图片';
   downloadBtn.addEventListener('click', () => {
-    currentCanvas.toBlob(blob => {
+    canvas.toBlob(blob => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

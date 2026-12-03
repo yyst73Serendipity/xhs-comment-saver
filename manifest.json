@@ -58,7 +58,7 @@
 
   "web_accessible_resources": [
     {
-      "resources": ["tests/*", "assets/templates/*"],
+      "resources": ["tests/*"],
       "matches": ["*://*.xiaohongshu.com/*"]
     }
   ]

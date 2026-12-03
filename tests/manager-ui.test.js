@@ -9,6 +9,18 @@ const html = await readFile('manager/manager.html', 'utf8');
 const theme = await readFile('manager/inspiration-theme.css', 'utf8');
 const managerCss = await readFile('manager/manager.css', 'utf8');
 const managerScript = await readFile('manager/manager.js', 'utf8');
+const manifest = await readFile('manifest.json', 'utf8');
+
+test('管理页不再请求或声明分享背景图片资源', () => {
+  assert.doesNotMatch(managerScript + manifest, /assets\/templates\/|preloadTemplateImages/);
+});
+
+test('默认分享卡片可预览和下载且没有模板切换', () => {
+  assert.doesNotMatch(managerScript + managerCss, /template-selector|template-thumb|SHARE_TEMPLATES/);
+  assert.match(managerScript, /showSharePreview\(canvas\)/);
+  assert.match(managerScript, /addNoiseTexture\(ctx, w, cardHeight\)/);
+  assert.match(managerScript, /xhs-comment-share\.png/);
+});
 
 function occurrences(id) {
   return html.match(new RegExp(`id="${id}"`, 'g'))?.length || 0;
